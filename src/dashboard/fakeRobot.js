@@ -119,9 +119,16 @@ export class FakeRobot {
     this.savedTime = 0;
     if (this.flash.pestodash) {
       if (this.flash.pestodash.programId === this.programId) {
+        // Same checks as the C++ library (PestoDashApply::decideLoad): matched by name, same
+        // value type, clamped to the current min/max; NaN or a dropdown index that no longer
+        // exists is skipped (the code value stays).
         for (const e of this.entries) {
-          const key = e.varName || e.name;
-          if (e.set && key in this.flash.pestodash.values) e.set(this._clamp(e, this.flash.pestodash.values[key]).value);
+          const saved = this.flash.pestodash.values[e.varName || e.name];
+          if (!e.set || !kindIsTunable(e.kind) || !saved || saved.valueType !== e.valueType) continue;
+          const v = saved.value;
+          if (e.valueType === ValueType.F32 && !Number.isFinite(v)) continue;
+          if (e.kind === Kind.CHOICE && (v < 0 || v >= e.options.length)) continue;
+          e.set(this._clamp(e, v).value);
         }
         this.valuesSource = ValuesSource.SAVED;
         this.savedTime = this.flash.pestodash.savedTime;
@@ -390,7 +397,9 @@ export class FakeRobot {
   _save(unixTime) {
     if (this.failSaves) return Status.FAILED;
     const values = {};
-    for (const e of this.entries) if (kindIsTunable(e.kind)) values[e.varName || e.name] = this._read(e);
+    for (const e of this.entries) {
+      if (kindIsTunable(e.kind)) values[e.varName || e.name] = { valueType: e.valueType, value: this._read(e) };
+    }
     this.flash.pestodash = { programId: this.programId, savedTime: unixTime, values };
     this.valuesSource = ValuesSource.SAVED;
     this.savedTime = unixTime;

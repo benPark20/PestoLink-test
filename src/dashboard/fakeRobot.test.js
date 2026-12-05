@@ -334,9 +334,29 @@ test('SAVE survives reboot; a new upload goes back to code values; CLEAR erases'
 });
 
 test('saved values are clamped to the current limits on boot', async () => {
-  const flash = { pestodash: { programId: 'program-1', savedTime: 5, values: { 'Config::shooterKp': 7 } } };
+  const flash = { pestodash: { programId: 'program-1', savedTime: 5, values: { 'Config::shooterKp': { valueType: ValueType.F32, value: 7 } } } };
   const robot = new FakeRobot({ flash, now: () => 0, schedule: () => {} });
   assert.equal(robot.state.shooterKp, 1);
+});
+
+test('on boot, saved values that no longer fit are skipped (like the C++ decideLoad)', async () => {
+  const flash = {
+    pestodash: {
+      programId: 'program-1', savedTime: 5, values: {
+        'Config::shooterKp': { valueType: ValueType.I32, value: 1 },          // type changed since saving
+        'Config::autoMode': { valueType: ValueType.I32, value: 5 },           // option no longer exists
+        'Config::shooterTarget': { valueType: ValueType.F32, value: NaN },
+        'Config::fieldCentric': { valueType: ValueType.BOOL, value: false },  // fine
+        'Config::removedThing': { valueType: ValueType.F32, value: 1 },
+      },
+    },
+  };
+  const robot = new FakeRobot({ flash, now: () => 0, schedule: () => {} });
+  assert.equal(robot.state.shooterKp, Math.fround(0.42));
+  assert.equal(robot.state.autoMode, 0);
+  assert.equal(robot.state.shooterTarget, 3000);
+  assert.equal(robot.state.fieldCentric, false);
+  assert.equal(robot.valuesSource, ValuesSource.SAVED);
 });
 
 test('failed saves report FAILED', async () => {
