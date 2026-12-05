@@ -16,6 +16,7 @@
 
 import { UUID, Kind, ValuesSource } from './protocol.js';
 import { ActionModel, ButtonState, SAVE_FAIL_TEXT } from './tunables.js';
+import { buildConfigH } from './configExport.js';
 import { DashClient, DashState, EnableState } from './dashClient.js';
 import { BleWriteQueue } from './bleWriteQueue.js';
 import {
@@ -72,9 +73,10 @@ export function createDashboard(host) {
   const sourceBadge = el('span', 'dash-source', '');
   const saveButton = el('button', 'dash-small-button dash-save', 'Save to robot');
   const clearButton = el('button', 'dash-small-button dash-clear', 'Clear saved');
-  saveButton.tabIndex = clearButton.tabIndex = -1;
+  const configButton = el('button', 'dash-small-button dash-config', 'Config.h ⬇');
+  saveButton.tabIndex = clearButton.tabIndex = configButton.tabIndex = -1;
   const valuesNote = el('span', 'dash-values-note', '');
-  valuesRow.append(el('span', 'dash-values-label', 'Values:'), sourceBadge, saveButton, clearButton, valuesNote);
+  valuesRow.append(el('span', 'dash-values-label', 'Values:'), sourceBadge, saveButton, clearButton, configButton, valuesNote);
   const message = el('div', 'dash-message', '');
   const tabs = el('div', 'dash-tabs');
   const grid = el('div', 'dash-grid');
@@ -266,6 +268,36 @@ export function createDashboard(host) {
     clearAction.run();
   });
 
+  // Config.h download (PRD §9): built from the values the robot confirmed.
+  let configNote = '';
+  let configNoteAt = 0;
+  configButton.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (!client || client.state !== DashState.READY) return;
+    if (client.unsentCount > 0 && armed !== 'config') {
+      armed = 'config';
+      armedAt = performance.now();
+      return;
+    }
+    armed = null;
+    const { text, exported, skipped } = buildConfigH({
+      robotName,
+      entries: client.entries,
+      valueOf: (id) => client.controls.get(id)?.confirmed,
+    });
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/x-c' }));
+    const a = el('a');
+    a.href = url;
+    a.download = 'Config.h';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    configNote = `Downloaded Config.h with ${exported} value${exported === 1 ? '' : 's'}` +
+      (skipped.length ? `; ${skipped.length} not exported (listed at the end of the file).` : '.');
+    configNoteAt = performance.now();
+  });
+
   function formatSavedTime(unixSeconds) {
     return new Date(unixSeconds * 1000).toLocaleString(undefined, {
       month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -300,6 +332,10 @@ export function createDashboard(host) {
       : armed === 'save' ? 'Save anyway?' : 'Save to robot';
     clearButton.textContent = clearAction.busy ? 'Clearing…' : clearAction.state === ButtonState.DONE ? 'Cleared ✓'
       : armed === 'clear' ? 'Really clear?' : 'Clear saved';
+    configButton.disabled = !ready;
+    configButton.textContent = armed === 'config' ? 'Download anyway?' : 'Config.h ⬇';
+    configButton.dataset.armed = armed === 'config' ? '1' : '';
+    configButton.title = 'Download a Config.h with the values the robot confirmed (✓), to replace the one in your code.';
     saveButton.dataset.armed = armed === 'save' ? '1' : '';
     clearButton.dataset.armed = armed === 'clear' ? '1' : '';
     clearButton.title = 'Erase the saved values. What runs now stays until the robot restarts; then it uses the code values.';
@@ -309,10 +345,12 @@ export function createDashboard(host) {
     let bad = false;
     if (ready && !client.saveSupported) note = "This robot's PestoLink library can't save values.";
     else if (armed === 'save') note = `${client.unsentCount} unsent change${client.unsentCount === 1 ? '' : 's'} won't be saved. Click again to save the robot's values anyway.`;
+    else if (armed === 'config') note = `${client.unsentCount} unsent change${client.unsentCount === 1 ? '' : 's'} won't be in the file. Click again to download the robot's values anyway.`;
     else if (armed === 'clear') note = 'Click again to erase the saved values. The robot keeps running its current values until it restarts.';
     else if (saveAction.message) { note = `Save failed: ${saveAction.message}`; bad = true; }
     else if (clearAction.message) { note = `Clear failed: ${clearAction.message}`; bad = true; }
     else if (clearAction.state === ButtonState.DONE) note = 'Saved values erased. The robot uses its code values after it restarts.';
+    else if (configNote && performance.now() - configNoteAt < 6000) note = configNote;
     valuesNote.textContent = note;
     valuesNote.dataset.bad = bad ? '1' : '';
   }
