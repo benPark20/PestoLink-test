@@ -6,7 +6,9 @@
 //   - Incoming writes are only *queued*; they are applied on the next tick(), which plays
 //     the role of the robot's loop() calling Dash.update(). ACKs come after applying.
 //   - Values are clamped on the "robot", disabledOnly is enforced, enable needs a CONTROL
-//     heartbeat within the last 500 ms.
+//     heartbeat within the last 500 ms. CONTROL is the one exception to "only queued": like
+//     the real library, it's recorded the moment it arrives, so enable works and times out
+//     on time even if Dash.update() is stalled.
 //   - Saved values survive reboot() but are erased by reboot({ newUpload: true }).
 //   - Like Chrome's Web Bluetooth, only one write may be in flight at a time.
 //
@@ -202,7 +204,8 @@ export class FakeRobot {
       this.schedule(() => {
         this._writeInFlight = false;
         // The robot's Bluetooth task only copies the bytes; Dash.update() handles them.
-        if (this.connected) this._inbox.push(copy);
+        // Except CONTROL (the enable heartbeat), which it records on arrival (PROTOCOL §7).
+        if (this.connected && !this._recordHeartbeat(copy)) this._inbox.push(copy);
         resolve();
       }, delay);
     });
@@ -296,6 +299,13 @@ export class FakeRobot {
     };
   }
 
+  // Mirrors PestoDashHeartbeat::State::onMessage() in the C++ library.
+  _recordHeartbeat(bytes) {
+    if (bytes.length < 4 || bytes[0] !== MsgIn.CONTROL) return false;
+    this._control = { enable: bytes[2] === 1, counter: bytes[3], atMs: this.now() };
+    return true;
+  }
+
   _handle(bytes, now) {
     let msg;
     try {
@@ -307,9 +317,6 @@ export class FakeRobot {
     switch (msg.type) {
       case MsgIn.REQUEST_SCHEMA:
         this._sendSchema(now);
-        break;
-      case MsgIn.CONTROL:
-        this._control = { enable: msg.enable, counter: msg.counter, atMs: now };
         break;
       case MsgIn.REQUEST_VALUES:
         this._lastSent.clear();               // everything counts as "never sent"

@@ -180,6 +180,37 @@ test('enable needs heartbeats: enabled while they arrive, disabled ≤500 ms aft
   assert.equal(robot.enabled, false);
 });
 
+test('enable heartbeat is handled on arrival: works and times out even while Dash.update() is stalled', async () => {
+  const { sim, robot, client } = await handshake();
+  robot.updateStalled = true;
+  await client.runWithHeartbeat(sim, robot, 500, true);
+  assert.equal(robot.enabled, true, 'enabled without Dash.update()');
+  const lastBeat = robot._control.atMs;
+  while (robot.enabled) await sim.advance(10, robot);
+  assert.ok(sim.t - lastBeat <= 510, `disabled ${sim.t - lastBeat} ms after the last heartbeat`);
+  robot.updateStalled = false;
+});
+
+test('only enable byte 1 enables; other values count as disabled', async () => {
+  const { sim, robot, client } = await handshake();
+  await client.runWithHeartbeat(sim, robot, 300, true);
+  assert.equal(robot.enabled, true);
+  // A raw CONTROL with enable byte 2: not a valid "enable", so the robot disables.
+  const p = robot.write(Uint8Array.of(MsgIn.CONTROL, 0, 2, 77), { withResponse: false });
+  await sim.advance(50, robot);
+  await p;
+  assert.equal(robot.enabled, false);
+  assert.equal(robot._control.counter, 77);
+});
+
+test('STATUS echoes the latest heartbeat counter', async () => {
+  const { sim, robot, client } = await handshake();
+  await client.runWithHeartbeat(sim, robot, 1000, false);
+  await sim.advance(600, robot);
+  assert.equal(client.lastStatus().lastHeartbeat, robot._control.counter);
+  assert.ok(robot._control.counter > 0);
+});
+
 test('SET: applied only by Dash.update(), clamped on the robot, ACK carries the applied value', async () => {
   const { sim, robot, client } = await handshake();
   const kp = client.id('Shooter kP');

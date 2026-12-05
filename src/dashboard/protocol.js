@@ -538,7 +538,7 @@ export function decodeIn(data, valueTypeOf) {
       msg = { requestId: r.u8(), entryId: r.u8() };
       break;
     case MsgIn.CONTROL:
-      msg = { enable: r.u8() !== 0, counter: r.u8() };
+      msg = { enable: r.u8() === 1, counter: r.u8() };   // only exactly 1 enables (fail safe)
       break;
     case MsgIn.SAVE:
       msg = { requestId: r.u8(), unixTime: r.u32() };

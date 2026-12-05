@@ -333,6 +333,9 @@ test('malformed messages throw ProtocolError, never return garbage', () => {
 
 test('encoders refuse out-of-range fields', () => {
   assert.throws(() => encodeIn({ type: MsgIn.CONTROL, seq: 256, enable: true, counter: 0 }), RangeError);
+  // Only exactly 1 means enable, matching the robot (fail safe on garbage).
+  assert.equal(decodeIn(Uint8Array.of(MsgIn.CONTROL, 0, 2, 0)).enable, false);
+  assert.equal(decodeIn(Uint8Array.of(MsgIn.CONTROL, 0, 1, 0)).enable, true);
   assert.throws(() => encodeIn({ type: MsgIn.PRESS, seq: 0, requestId: -1, entryId: 0 }), RangeError);
   assert.throws(() => encodeIn({ type: MsgOut.HELLO, seq: 0 }), RangeError, 'Dash Out type via encodeIn');
   assert.throws(() => encodeOut({ type: MsgIn.SET, seq: 0 }), RangeError, 'Dash In type via encodeOut');
