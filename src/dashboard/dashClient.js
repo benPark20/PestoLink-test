@@ -12,7 +12,8 @@
 // events; the page polls them every frame).
 
 import {
-  PROTOCOL_VERSION, MsgIn, MsgOut, Kind, decodeOut, decodeSchemaBody, encodeIn, schemaHash, ProtocolError,
+  PROTOCOL_VERSION, MsgIn, MsgOut, Kind, HelloFlag, ValuesSource, decodeOut, decodeSchemaBody, encodeIn, schemaHash,
+  ProtocolError,
 } from './protocol.js';
 import { TunableModel, ButtonModel, isTunableKind } from './tunables.js';
 
@@ -54,9 +55,10 @@ export class DashClient {
    * @param {() => number} [opts.now] clock in ms
    * @param {number} [opts.historySeconds] how much graph history to keep
    */
-  constructor({ write, now = () => performance.now(), historySeconds = 60 }) {
+  constructor({ write, now = () => performance.now(), wallClock = () => Date.now(), historySeconds = 60 }) {
     this.write = write;
     this.now = now;
+    this.wallClock = wallClock;   // real date/time, sent with SAVE (the robot has no clock)
     this.historySeconds = historySeconds;
     this._listeners = new Set();
     this._seqIn = 0;
@@ -321,6 +323,31 @@ export class DashClient {
       if (isTunableKind(e.kind)) this.controls.set(id, new TunableModel(id, e, this));
       else if (e.kind === Kind.BUTTON) this.controls.set(id, new ButtonModel(id, e, this));
     });
+  }
+
+  // ---- save to robot (PRD §8, W10) ------------------------------------------------
+
+  // The robot's library can save (HELLO flag) and the link is live.
+  get saveSupported() { return !!this.hello && (this.hello.flags & HelloFlag.SAVE_SUPPORTED) !== 0; }
+  get canSave() { return this.isLive && this.saveSupported; }
+  // From the robot's latest STATUS: ValuesSource.CODE / SAVED, and when they were saved.
+  get valuesSource() { return this.status?.valuesSource ?? ValuesSource.CODE; }
+  get savedTime() { return this.status?.savedTime ?? 0; }
+
+  // Confirmed values that differ from the code values (shown next to "Code values").
+  get changedFromCodeCount() {
+    let n = 0;
+    for (const c of this.controls.values()) if (c.changedFromCode) n++;
+    return n;
+  }
+
+  saveToRobot(onResult) {
+    const unixTime = Math.floor(this.wallClock() / 1000) >>> 0;
+    return this._request({ type: MsgIn.SAVE, unixTime }, onResult);
+  }
+
+  clearSaved(onResult) {
+    return this._request({ type: MsgIn.CLEAR_SAVED }, onResult);
   }
 
   // "N unsent changes" in the header.

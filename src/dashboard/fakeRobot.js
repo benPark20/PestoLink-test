@@ -95,6 +95,8 @@ export class FakeRobot {
     // Failure switches for testing the website's error handling.
     this.updateStalled = false;  // true = robot code stopped calling Dash.update()
     this.failSaves = false;      // true = SAVE / CLEAR_SAVED answer FAILED
+    // false = act like an older library without save-to-flash (HELLO flag 0, SAVE refused)
+    this.saveSupported = opts.saveSupported ?? true;
 
     this.onNotify = null;        // set by whoever plays the website
     this._timer = null;
@@ -355,7 +357,7 @@ export class FakeRobot {
     const seq = () => 0; // real seq numbers are stamped when each message is sent
     this._queuePriority(encodeOut({
       type: MsgOut.HELLO, seq: 0, version: PROTOCOL_VERSION, entryCount: this.entries.length,
-      schemaHash: this.hash, maxPayload: this.maxPayload, flags: HelloFlag.SAVE_SUPPORTED,
+      schemaHash: this.hash, maxPayload: this.maxPayload, flags: this.saveSupported ? HelloFlag.SAVE_SUPPORTED : 0,
     }));
     this.bodies.forEach((body, id) => {
       for (const part of encodeSchemaEntryParts(id, body, this.maxPayload, seq)) this._queuePriority(part);
@@ -395,6 +397,7 @@ export class FakeRobot {
   }
 
   _save(unixTime) {
+    if (!this.saveSupported) return Status.REJECTED_INVALID;
     if (this.failSaves) return Status.FAILED;
     const values = {};
     for (const e of this.entries) {
@@ -409,6 +412,7 @@ export class FakeRobot {
   // Erases the saved values. The values running right now don't change; on the next
   // reboot the code values will be used. (The badge goes back to "Code values".)
   _clearSaved() {
+    if (!this.saveSupported) return Status.REJECTED_INVALID;
     if (this.failSaves) return Status.FAILED;
     delete this.flash.pestodash;
     this.valuesSource = ValuesSource.CODE;

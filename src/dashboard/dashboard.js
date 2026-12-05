@@ -9,8 +9,13 @@
 // Enable/Disable (PRD §7): the ENABLE button, spacebar (always disables, never enables),
 // and losing window focus or hiding the tab (disables). The banner shows what the ROBOT
 // reports in its STATUS, not just what the button was set to.
+//
+// Save to robot / Clear saved (PRD §8): the badge shows what the robot reports (code values,
+// or saved values with the date). Save warns first if there are unsent changes; Clear always
+// asks for a second click.
 
-import { UUID, Kind } from './protocol.js';
+import { UUID, Kind, ValuesSource } from './protocol.js';
+import { ActionModel, ButtonState, SAVE_FAIL_TEXT } from './tunables.js';
 import { DashClient, DashState, EnableState } from './dashClient.js';
 import { BleWriteQueue } from './bleWriteQueue.js';
 import {
@@ -62,10 +67,18 @@ export function createDashboard(host) {
   const enableReason = el('span', 'dash-enable-reason', '');
   const unsent = el('span', 'dash-unsent', '');   // "N unsent changes" (PRD §6.2)
   enableRow.append(enableBanner, enableButton, enableHint, enableReason, unsent);
+  // Values row: Values: [Code values]  [Save to robot] [Clear saved]  (PRD §6.1, W10)
+  const valuesRow = el('div', 'dash-values-row');
+  const sourceBadge = el('span', 'dash-source', '');
+  const saveButton = el('button', 'dash-small-button dash-save', 'Save to robot');
+  const clearButton = el('button', 'dash-small-button dash-clear', 'Clear saved');
+  saveButton.tabIndex = clearButton.tabIndex = -1;
+  const valuesNote = el('span', 'dash-values-note', '');
+  valuesRow.append(el('span', 'dash-values-label', 'Values:'), sourceBadge, saveButton, clearButton, valuesNote);
   const message = el('div', 'dash-message', '');
   const tabs = el('div', 'dash-tabs');
   const grid = el('div', 'dash-grid');
-  panel.append(header, enableRow, message, tabs, grid);
+  panel.append(header, enableRow, valuesRow, message, tabs, grid);
   host.append(panel);
 
   let client = null;
@@ -77,6 +90,10 @@ export function createDashboard(host) {
   let currentTab = null;
   let fake = null;
   let detachNotify = null;
+  let saveAction = null;      // ActionModel for SAVE
+  let clearAction = null;     // ActionModel for CLEAR_SAVED
+  let armed = null;           // 'save' / 'clear' waiting for a second click
+  let armedAt = 0;
 
   // ---- connection ----
 
@@ -142,6 +159,10 @@ export function createDashboard(host) {
     robotLabel.textContent = name;
     client = new DashClient({ write });
     client.onChange(onClientChange);
+    const c = client;
+    saveAction = new ActionModel(c, (cb) => c.saveToRobot(cb), SAVE_FAIL_TEXT);
+    clearAction = new ActionModel(c, (cb) => c.clearSaved(cb), SAVE_FAIL_TEXT);
+    armed = null;
     builtFor = null;
     return client;
   }
@@ -214,6 +235,86 @@ export function createDashboard(host) {
     enableReason.textContent = client.enableWanted ? '' : client.disableReason;
     const n = client.unsentCount;
     unsent.textContent = n ? `${n} unsent change${n === 1 ? '' : 's'}` : '';
+  }
+
+  // ---- save / clear saved values (PRD §8) ----
+
+  const ARM_MS = 4000;   // a second click must come within this
+
+  saveButton.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (!client?.canSave || saveAction.busy) return;
+    // Only confirmed values are saved: warn first if some changes were never sent.
+    if (client.unsentCount > 0 && armed !== 'save') {
+      armed = 'save';
+      armedAt = performance.now();
+      return;
+    }
+    armed = null;
+    saveAction.run();
+  });
+
+  clearButton.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (!client?.canSave || clearAction.busy) return;
+    if (armed !== 'clear') {
+      armed = 'clear';
+      armedAt = performance.now();
+      return;
+    }
+    armed = null;
+    clearAction.run();
+  });
+
+  function formatSavedTime(unixSeconds) {
+    return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+  }
+
+  function updateValues(live) {
+    if (!client || !saveAction) return;
+    saveAction.tick();
+    clearAction.tick();
+    if (armed && performance.now() - armedAt > ARM_MS) armed = null;
+    const ready = client.state === DashState.READY;
+    valuesRow.style.display = ready || client.state === DashState.STALE ? '' : 'none';
+
+    const saved = client.valuesSource === ValuesSource.SAVED;
+    let badge;
+    if (saved) {
+      badge = `Saved values · ${formatSavedTime(client.savedTime)}`;
+    } else {
+      // After "Clear saved" (or before any save) the robot says "code values", but values
+      // changed since boot are still running until it restarts. Say so.
+      const n = client.changedFromCodeCount;
+      badge = n ? `Code values · ${n} changed, not saved` : 'Code values';
+    }
+    sourceBadge.textContent = badge;
+    sourceBadge.dataset.kind = saved ? 'saved' : 'code';
+
+    const can = live && client.canSave;
+    saveButton.disabled = !can || saveAction.busy || clearAction.busy;
+    clearButton.disabled = !can || saveAction.busy || clearAction.busy || !saved;
+    saveButton.textContent = saveAction.busy ? 'Saving…' : saveAction.state === ButtonState.DONE ? 'Saved ✓'
+      : armed === 'save' ? 'Save anyway?' : 'Save to robot';
+    clearButton.textContent = clearAction.busy ? 'Clearing…' : clearAction.state === ButtonState.DONE ? 'Cleared ✓'
+      : armed === 'clear' ? 'Really clear?' : 'Clear saved';
+    saveButton.dataset.armed = armed === 'save' ? '1' : '';
+    clearButton.dataset.armed = armed === 'clear' ? '1' : '';
+    clearButton.title = 'Erase the saved values. What runs now stays until the robot restarts; then it uses the code values.';
+    saveButton.title = 'Store the values the robot has now (✓) so they come back after a restart. A new upload goes back to the code values.';
+
+    let note = '';
+    let bad = false;
+    if (ready && !client.saveSupported) note = "This robot's PestoLink library can't save values.";
+    else if (armed === 'save') note = `${client.unsentCount} unsent change${client.unsentCount === 1 ? '' : 's'} won't be saved. Click again to save the robot's values anyway.`;
+    else if (armed === 'clear') note = 'Click again to erase the saved values. The robot keeps running its current values until it restarts.';
+    else if (saveAction.message) { note = `Save failed: ${saveAction.message}`; bad = true; }
+    else if (clearAction.message) { note = `Clear failed: ${clearAction.message}`; bad = true; }
+    else if (clearAction.state === ButtonState.DONE) note = 'Saved values erased. The robot uses its code values after it restarts.';
+    valuesNote.textContent = note;
+    valuesNote.dataset.bad = bad ? '1' : '';
   }
 
   // ---- state → UI ----
@@ -314,6 +415,7 @@ export function createDashboard(host) {
     }
     panel.classList.toggle('not-live', !live);
     updateEnable();
+    updateValues(live);
     for (const w of widgets) if (w.tab === currentTab) w.widget.update(client, live);
   }
   requestAnimationFrame(frame);

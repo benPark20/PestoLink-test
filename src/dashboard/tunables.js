@@ -181,26 +181,26 @@ export class TunableModel {
   }
 }
 
-export class ButtonModel {
-  constructor(id, entry, client) {
-    this.id = id;
-    this.entry = entry;
+// One request to the robot that gets an ACK: a dashboard button's PRESS, or Save / Clear.
+// `send(onResult)` sends it and returns the request id.
+export class ActionModel {
+  constructor(client, send, failText = REJECT_TEXT) {
     this.client = client;
+    this._send = send;
+    this._failText = failText;
     this.state = ButtonState.IDLE;
     this.message = '';
     this._pendingReq = null;
     this._doneAt = 0;
   }
 
-  get disabledOnly() { return (this.entry.flags & Flag.DISABLED_ONLY) !== 0; }
-  get locked() { return this.disabledOnly && this.client.robotEnabled; }
+  get busy() { return this.state === ButtonState.PRESSING; }
 
-  // One press = one PRESS message (no confirm step for buttons).
-  press() {
-    if (this.locked || this.state === ButtonState.PRESSING) return false;
+  run() {
+    if (this.busy) return false;
     this.state = ButtonState.PRESSING;
     this.message = '';
-    const req = this.client.press(this.id, (res) => this._onResult(req, res));
+    const req = this._send((res) => this._onResult(req, res));
     this._pendingReq = req;
     return true;
   }
@@ -221,7 +221,7 @@ export class ButtonModel {
       this._doneAt = this.client.now();
     } else {
       this.state = ButtonState.REJECTED;
-      this.message = REJECT_TEXT[res.ack.status] ?? 'refused';
+      this.message = this._failText[res.ack.status] ?? 'refused';
     }
   }
 
@@ -230,6 +230,29 @@ export class ButtonModel {
     if (this.state === ButtonState.DONE && this.client.now() - this._doneAt > BUTTON_DONE_MS) this.state = ButtonState.IDLE;
   }
 }
+
+export class ButtonModel extends ActionModel {
+  constructor(id, entry, client) {
+    super(client, (onResult) => client.press(id, onResult));
+    this.id = id;
+    this.entry = entry;
+  }
+
+  get disabledOnly() { return (this.entry.flags & Flag.DISABLED_ONLY) !== 0; }
+  get locked() { return this.disabledOnly && this.client.robotEnabled; }
+
+  // One press = one PRESS message (no confirm step for buttons).
+  press() {
+    if (this.locked) return false;
+    return this.run();
+  }
+}
+
+// Save to robot / Clear saved (PRD §8, W10).
+export const SAVE_FAIL_TEXT = {
+  [Status.FAILED]: "robot couldn't write its flash",
+  [Status.REJECTED_INVALID]: "this robot's library can't save",
+};
 
 export function isTunableKind(kind) {
   return kind === Kind.TUNE_NUMBER || kind === Kind.CHOICE || kind === Kind.TOGGLE;

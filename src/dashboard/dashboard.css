@@ -303,3 +303,26 @@ body.mobile-mode .dash-panel { display: none !important; }
 .dash-button-status { font-size: 1.2vw; }
 .dash-button-card[data-state="done"] .dash-button-status { color: var(--alf-green); }
 .dash-button-card:is([data-state="rejected"], [data-state="no-reply"]) .dash-button-status { color: var(--dash-red); }
+
+/* ---- Values row: source badge + Save / Clear (PRD W10) ------------------------------ */
+.dash-values-row {
+    display: flex;
+    align-items: center;
+    gap: 0.8vw;
+    background: var(--bg-settings);
+    border-radius: 0.8vw;
+    padding: 0.4vw 0.8vw;
+    font-size: 1.1vw;
+}
+.dash-values-label { opacity: 0.8; }
+.dash-source {
+    padding: 0.15vw 0.6vw;
+    border-radius: 0.6vw;
+    background: var(--bg-button);
+}
+.dash-source[data-kind="saved"] { background: var(--alf-green); }
+.dash-small-button[data-armed="1"] { background: var(--dash-yellow); color: #222; }
+.dash-clear[data-armed="1"] { background: var(--dash-red); color: inherit; }
+.dash-small-button:disabled { opacity: 0.5; cursor: default; }
+.dash-values-note { font-weight: normal; opacity: 0.9; }
+.dash-values-note[data-bad="1"] { color: var(--dash-red); opacity: 1; }

@@ -6,8 +6,8 @@ import { Sim } from './testing/sim.js';
 import { FakeRobot } from './fakeRobot.js';
 import { BleWriteQueue } from './bleWriteQueue.js';
 import { DashClient, DashState } from './dashClient.js';
-import { MsgIn, MsgOut, Status, ValueType, encodeOut } from './protocol.js';
-import { TuneState, ButtonState, parseNumber } from './tunables.js';
+import { MsgIn, MsgOut, Status, ValueType, ValuesSource, encodeOut } from './protocol.js';
+import { TuneState, ButtonState, parseNumber, ActionModel, SAVE_FAIL_TEXT } from './tunables.js';
 
 async function ready(robotOpts = {}) {
   const sim = new Sim();
@@ -16,6 +16,7 @@ async function ready(robotOpts = {}) {
   const sets = [];   // every SET that actually reached the robot
   const client = new DashClient({
     now: sim.now,
+    wallClock: () => 1796500000123 + sim.now(),
     write: (bytes, { withResponse, lane }) => {
       if (bytes[0] === MsgIn.SET) sets.push(Uint8Array.from(bytes));
       const run = () => robot.write(bytes, { withResponse });
@@ -301,4 +302,78 @@ test('a late ACK for an older request is ignored once a newer one is pending', a
   inject(client, ack(first, kp.id, 0.3));
   assert.equal(kp.state, TuneState.SENDING, 'still waiting for the newer request');
   assert.equal(kp.draft, 0.6);
+});
+
+// ---- Save to robot / Clear saved (PRD §8) ----
+
+const saveOf = (client) => new ActionModel(client, (cb) => client.saveToRobot(cb), SAVE_FAIL_TEXT);
+const clearOf = (client) => new ActionModel(client, (cb) => client.clearSaved(cb), SAVE_FAIL_TEXT);
+
+test('save: robot stores its confirmed values with the date; badge source follows STATUS', async () => {
+  const { robot, client, model, until } = await ready();
+  assert.equal(client.saveSupported, true);
+  assert.equal(client.canSave, true);
+  assert.equal(client.valuesSource, ValuesSource.CODE);
+  const kp = model('Shooter kP');
+  kp.edit(0.7);
+  kp.confirm();
+  await until(() => kp.state === TuneState.SYNCED);
+  assert.equal(client.changedFromCodeCount, 1);
+  kp.edit(0.9);                     // typed but never sent: not saved
+  const save = saveOf(client);
+  save.run();
+  assert.equal(save.busy, true);
+  await until(() => save.state === ButtonState.DONE);
+  await until(() => client.valuesSource === ValuesSource.SAVED);
+  const sentAt = robot.flash.pestodash.savedTime;
+  assert.ok(Math.abs(sentAt - 1796500000) < 120, `saved time ${sentAt}`);
+  assert.equal(client.savedTime, sentAt);
+  assert.equal(robot.flash.pestodash.values['Config::shooterKp'].value, Math.fround(0.7));
+  robot.reboot();
+  assert.equal(robot.state.shooterKp, Math.fround(0.7));
+});
+
+test('clear: saved values erased, running values unchanged, source back to code', async () => {
+  const { robot, client, model, until } = await ready();
+  const kp = model('Shooter kP');
+  kp.edit(0.7);
+  kp.confirm();
+  await until(() => kp.state === TuneState.SYNCED);
+  const save = saveOf(client);
+  save.run();
+  await until(() => client.valuesSource === ValuesSource.SAVED);
+  const clear = clearOf(client);
+  clear.run();
+  await until(() => clear.state === ButtonState.DONE);
+  await until(() => client.valuesSource === ValuesSource.CODE);
+  assert.equal(client.savedTime, 0);
+  assert.equal(robot.state.shooterKp, Math.fround(0.7), 'still running');
+  assert.equal(client.changedFromCodeCount, 1, 'badge can say "1 changed, not saved"');
+  assert.equal(robot.flash.pestodash, undefined);
+});
+
+test('save failures and no reply are reported', async () => {
+  const { robot, client, until } = await ready();
+  robot.failSaves = true;
+  const save = saveOf(client);
+  save.run();
+  await until(() => save.state === ButtonState.REJECTED);
+  assert.equal(save.message, "robot couldn't write its flash");
+  assert.equal(client.valuesSource, ValuesSource.CODE);
+  robot.failSaves = false;
+  robot.updateStalled = true;
+  save.run();
+  await until(() => save.state === ButtonState.NO_REPLY);
+  robot.updateStalled = false;
+  await until(() => save.state === ButtonState.DONE);   // late ACK still lands
+});
+
+test('a robot with an older library: save not offered; if sent anyway, refused clearly', async () => {
+  const { client, until } = await ready({ saveSupported: false });
+  assert.equal(client.saveSupported, false);
+  assert.equal(client.canSave, false);
+  const save = saveOf(client);
+  save.run();
+  await until(() => save.state === ButtonState.REJECTED);
+  assert.equal(save.message, "this robot's library can't save");
 });
