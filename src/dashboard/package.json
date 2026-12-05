@@ -1,0 +1,4 @@
+{
+  "//": "Lets Node treat the .js files in this folder as ES modules (import/export) for `npm test`. Vite ignores this file.",
+  "type": "module"
+}

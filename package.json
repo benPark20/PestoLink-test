@@ -12,6 +12,7 @@
     "prebuild": "npm run icons",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test \"src/dashboard/**/*.test.js\"",
     "cap:sync": "cap sync",
     "cap:android": "cap open android",
     "cap:ios": "cap open ios",
