@@ -135,6 +135,11 @@ test('schema body: UTF-8 names and size limits', () => {
   assert.doesNotThrow(() => encodeSchemaBody({ ...e, name: 'é'.repeat(12) }));
   assert.throws(() => encodeSchemaBody({ ...e, units: 'x'.repeat(Limits.UNITS + 1) }), RangeError);
   assert.throws(() => encodeSchemaBody({ ...e, options: ['a'] }), RangeError, 'only CHOICE has options');
+  // Readout labels: whole-number readouts may carry options (shown as text).
+  const state = { kind: Kind.READOUT, valueType: ValueType.I32, name: 'Robot state', options: ['Teleop', 'Auto'] };
+  assert.deepEqual(decodeSchemaBody(encodeSchemaBody(state)).options, ['Teleop', 'Auto']);
+  assert.throws(() => encodeSchemaBody({ ...state, kind: Kind.GRAPH }), RangeError, 'graphs have no labels');
+  assert.throws(() => encodeSchemaBody({ ...state, kind: Kind.TUNE_NUMBER }), RangeError, 'tunables have no labels');
   assert.throws(
     () => encodeSchemaBody({ ...WORST_CASE, options: [...WORST_CASE.options, 'x'] }),
     RangeError,

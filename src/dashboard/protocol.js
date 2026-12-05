@@ -284,8 +284,9 @@ export function encodeSchemaBody(entry) {
   if (options.length > Limits.MAX_OPTIONS) {
     throw new RangeError(`at most ${Limits.MAX_OPTIONS} options, got ${options.length}`);
   }
-  if (options.length > 0 && entry.kind !== Kind.CHOICE) {
-    throw new RangeError('only CHOICE entries can have options');
+  const labelled = entry.kind === Kind.READOUT && entry.valueType === ValueType.I32;
+  if (options.length > 0 && entry.kind !== Kind.CHOICE && !labelled) {
+    throw new RangeError('only CHOICE entries and whole-number READOUTs (labels) can have options');
   }
   // Unused numbers are 0 in the entry's type (false for BOOL).
   const zero = vt === ValueType.BOOL ? false : 0;

@@ -61,6 +61,7 @@ function buildEntries(sim) {
     // No graph name on 'Sine 1 Hz', so this joins its plot by using its entry name.
     { kind: Kind.GRAPH, valueType: ValueType.F32, rateHz: 10, name: 'Cosine 0.5 Hz', graph: 'Sine 1 Hz', get: () => Math.cos(Math.PI * sim.now() / 1000) },
     { kind: Kind.READOUT, valueType: ValueType.I32, rateHz: 5, name: 'Loop count', get: () => s.loops | 0 },
+    { kind: Kind.READOUT, valueType: ValueType.I32, rateHz: 5, name: 'Robot state', options: ['Disabled', 'Enabled'], get: () => (sim.enabled ? 1 : 0) },
     { kind: Kind.INDICATOR, valueType: ValueType.BOOL, rateHz: 10, name: 'Enabled (robot view)', get: () => sim.enabled },
     { kind: Kind.TUNE_NUMBER, valueType: ValueType.I32, min: -10, max: 10, step: 1, default: 0, name: 'Untracked int', get: () => s.untracked, set: (v) => { s.untracked = v; } },
     { kind: Kind.BUTTON, valueType: ValueType.BOOL, flags: Flag.DISABLED_ONLY, name: 'Swap battery', press: () => { s.battery = 8.2; } },

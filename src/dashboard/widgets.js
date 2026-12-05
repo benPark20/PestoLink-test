@@ -5,6 +5,8 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { Kind, ValueType } from './protocol.js';
 import { TuneState, ButtonState, parseNumber, sameValue } from './tunables.js';
+import { formatValue } from './format.js';
+export { formatValue };
 
 // First line uses PestoLink green; the rest are picked to stay distinct on the grey cards.
 const SERIES_COLORS = ['#4dae50', '#ffb74d', '#64b5f6', '#f48fb1', '#ba68c8', '#4dd0e1', '#fff176', '#bcaaa4'];
@@ -16,18 +18,6 @@ function el(tag, cls, text) {
   return e;
 }
 
-// Numbers: whole numbers stay whole; floats get about 3 significant decimals.
-export function formatValue(entry, value) {
-  if (value === undefined || value === null) return '—';
-  if (entry.valueType === ValueType.BOOL) return value ? 'true' : 'false';
-  if (entry.kind === Kind.CHOICE) return entry.options[value] ?? String(value);
-  if (entry.valueType === ValueType.I32) return String(value);
-  const a = Math.abs(value);
-  if (a >= 1000) return value.toFixed(0);
-  if (a >= 100) return value.toFixed(1);
-  if (a >= 1) return value.toFixed(2);
-  return Number(value.toFixed(3)).toString();
-}
 
 function card(title, extraClass = '') {
   const root = el('div', `dash-card ${extraClass}`.trim());
