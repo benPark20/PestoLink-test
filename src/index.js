@@ -1090,6 +1090,12 @@ function createKeyboardAgent() {
     document.addEventListener('keyup', handleKeyboardInput);
 
     function handleKeyboardInput(event) {
+        // Typing into a text box or dropdown (e.g. a dashboard tunable) must not drive the
+        // robot: "0.42" would otherwise arrive as held keys. Key releases always go through,
+        // so a key pressed before focusing a box can't get stuck "held".
+        const t = event.target;
+        const typing = t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+        if (typing && event.type === 'keydown') return;
         if (!event.repeat) keyEventQueue.push(event);
     }
 

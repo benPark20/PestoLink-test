@@ -7,8 +7,10 @@
  *   small controls   var(--bg-button)     same as the floating buttons and toggles
  *   active / good    var(--alf-green)     same as "Connected" and pressed buttons
  *   problem / false  var(--dash-red)      same red as PestoLink's error statuses
+ *   edited / clamped var(--dash-yellow) / var(--dash-orange): PRD §6.2 confirm states
+ *                    (PestoLink's theme has no yellow/orange, so these are the only additions)
  */
-:root { --dash-red: #eb5b5b; }
+:root { --dash-red: #eb5b5b; --dash-yellow: #f2c94c; --dash-orange: #f2994a; }
 
 body.dashboard-visible {
     height: auto;
@@ -181,3 +183,123 @@ body.mobile-mode .dash-panel { display: none !important; }
 .dash-enable-row[data-state="enabling"] .dash-enable-button { background: var(--dash-red); }
 .dash-enable-hint { opacity: 0.7; font-weight: normal; }
 .dash-enable-reason { font-weight: normal; }
+
+/* ---- Tunables (PRD §6.2): input + its own confirm button ---------------------------- */
+.dash-unsent { margin-left: auto; color: var(--dash-yellow); }
+.dash-tune-row { display: flex; align-items: center; gap: 0.5vw; }
+.dash-input-wrap { position: relative; flex: 1; min-width: 0; }
+.dash-input, .dash-select {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--bg-button);
+    color: inherit;
+    font: inherit;
+    font-size: 1.3vw;
+    font-variant-numeric: tabular-nums;
+    border: 0.15vw solid transparent;
+    border-radius: 0.6vw;
+    padding: 0.25vw 0.5vw;
+    outline: none;
+}
+.dash-input { padding-right: 6vw; }     /* room for the grey range label */
+.dash-select option { color: black; }
+.dash-input:focus, .dash-select:focus { border-color: rgba(255, 255, 255, 0.5); }
+/* Grey "min – max" label inside the box; stays visible while typing (PRD W5). */
+.dash-range {
+    position: absolute;
+    right: 0.6vw;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 0.85vw;
+    font-weight: normal;
+    opacity: 0.6;
+    pointer-events: none;
+    white-space: nowrap;
+}
+.dash-confirm {
+    flex: none;
+    width: 2.4vw;
+    height: 2.2vw;
+    border: none;
+    border-radius: 0.6vw;
+    background: var(--bg-button);
+    color: inherit;
+    font: inherit;
+    font-size: 1.2vw;
+    cursor: pointer;
+}
+.dash-confirm:disabled { cursor: default; }
+.dash-tune-note { min-height: 1.2vw; font-size: 0.9vw; font-weight: normal; opacity: 0.85; margin-top: 0.2vw; }
+
+/* State colours: border on the control, colour on the button. */
+.dash-tunable[data-state="synced"] .dash-confirm { color: var(--alf-green); }
+.dash-tunable[data-state="edited"] :is(.dash-input, .dash-select, .dash-switch) { border-color: var(--dash-yellow); }
+.dash-tunable[data-state="edited"] .dash-confirm { background: var(--dash-yellow); color: #222; }
+.dash-tunable[data-state="sending"] :is(.dash-input, .dash-select, .dash-switch) { opacity: 0.6; }
+.dash-tunable[data-state="clamped"] :is(.dash-input, .dash-select) { border-color: var(--dash-orange); }
+.dash-tunable[data-state="clamped"] .dash-confirm { color: var(--dash-orange); }
+.dash-tunable:is([data-state="rejected"], [data-state="no-reply"]) :is(.dash-input, .dash-select, .dash-switch) { border-color: var(--dash-red); }
+.dash-tunable:is([data-state="rejected"], [data-state="no-reply"]) .dash-confirm { color: var(--dash-red); }
+.dash-tunable[data-state="no-reply"] .dash-confirm:not(:disabled) { background: var(--dash-red); color: inherit; }
+.dash-tunable[data-state="locked"] :is(.dash-input, .dash-select, .dash-switch) { opacity: 0.5; }
+.dash-tunable:is([data-state="rejected"], [data-state="no-reply"], [data-state="clamped"]) .dash-tune-note { opacity: 1; }
+
+/* Spinner while waiting for the robot's ACK. */
+.dash-tunable[data-state="sending"] .dash-confirm::after,
+.dash-button-card[data-state="pressing"] .dash-button-status::after {
+    content: '';
+    display: inline-block;
+    width: 0.9vw;
+    height: 0.9vw;
+    border: 0.18vw solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: dash-spin 0.7s linear infinite;
+    vertical-align: middle;
+}
+@keyframes dash-spin { to { transform: rotate(360deg); } }
+
+/* "Changed from code" dot + ↺ reset, in the card title. */
+.dash-code-mark { display: inline-flex; align-items: center; gap: 0.3vw; }
+.dash-code-dot { color: var(--dash-yellow); font-size: 0.8vw; }
+.dash-reset {
+    border: none;
+    background: var(--bg-button);
+    color: inherit;
+    border-radius: 0.5vw;
+    padding: 0 0.4vw;
+    font-size: 1vw;
+    cursor: pointer;
+}
+
+/* Toggle switch. */
+.dash-switch {
+    position: relative;
+    flex: none;
+    width: 4vw;
+    height: 2.1vw;
+    border: 0.15vw solid transparent;
+    border-radius: 1.1vw;
+    background: var(--bg-button);
+    cursor: pointer;
+    padding: 0;
+}
+.dash-switch.on { background: var(--alf-green); }
+.dash-switch-knob {
+    position: absolute;
+    top: 0.2vw;
+    left: 0.25vw;
+    width: 1.5vw;
+    height: 1.5vw;
+    border-radius: 50%;
+    background: #fff;
+    transition: left 0.15s;
+}
+.dash-switch.on .dash-switch-knob { left: 2.1vw; }
+
+/* Buttons. */
+.dash-button { cursor: pointer; border: none; color: inherit; font: inherit; }
+.dash-button:hover:not(:disabled) { background: var(--bg-button-hover); }
+.dash-button-status { font-size: 1.2vw; }
+.dash-button-card[data-state="done"] .dash-button-status { color: var(--alf-green); }
+.dash-button-card:is([data-state="rejected"], [data-state="no-reply"]) .dash-button-status { color: var(--dash-red); }

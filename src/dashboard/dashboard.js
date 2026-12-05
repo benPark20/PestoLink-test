@@ -14,7 +14,7 @@ import { UUID, Kind } from './protocol.js';
 import { DashClient, DashState, EnableState } from './dashClient.js';
 import { BleWriteQueue } from './bleWriteQueue.js';
 import {
-  createReadout, createIndicator, createGraph, createReadonlyTunable, createReadonlyButton,
+  createReadout, createIndicator, createGraph, createTuneNumber, createChoice, createToggle, createButton,
 } from './widgets.js';
 
 const OTHER_TAB = 'Other';
@@ -60,7 +60,8 @@ export function createDashboard(host) {
   enableButton.tabIndex = -1;   // never keyboard-focused, so space/enter can't "press" it
   const enableHint = el('span', 'dash-enable-hint', 'space = disable');
   const enableReason = el('span', 'dash-enable-reason', '');
-  enableRow.append(enableBanner, enableButton, enableHint, enableReason);
+  const unsent = el('span', 'dash-unsent', '');   // "N unsent changes" (PRD §6.2)
+  enableRow.append(enableBanner, enableButton, enableHint, enableReason, unsent);
   const message = el('div', 'dash-message', '');
   const tabs = el('div', 'dash-tabs');
   const grid = el('div', 'dash-grid');
@@ -211,6 +212,8 @@ export function createDashboard(host) {
     enableButton.textContent = client.enableWanted ? 'DISABLE' : 'ENABLE';
     enableButton.disabled = !client.enableWanted && !client.canEnable;
     enableReason.textContent = client.enableWanted ? '' : client.disableReason;
+    const n = client.unsentCount;
+    unsent.textContent = n ? `${n} unsent change${n === 1 ? '' : 's'}` : '';
   }
 
   // ---- state → UI ----
@@ -261,8 +264,10 @@ export function createDashboard(host) {
       let widget;
       if (entry.kind === Kind.READOUT) widget = createReadout(id, entry);
       else if (entry.kind === Kind.INDICATOR) widget = createIndicator(id, entry);
-      else if (entry.kind === Kind.BUTTON) widget = createReadonlyButton(id, entry);
-      else widget = createReadonlyTunable(id, entry);
+      else if (entry.kind === Kind.BUTTON) widget = createButton(id, entry, c.controls.get(id));
+      else if (entry.kind === Kind.CHOICE) widget = createChoice(id, entry, c.controls.get(id));
+      else if (entry.kind === Kind.TOGGLE) widget = createToggle(id, entry, c.controls.get(id));
+      else widget = createTuneNumber(id, entry, c.controls.get(id));
       widgets.push({ tab, widget });
     });
     for (const w of widgets) {

@@ -1,10 +1,10 @@
 // Dashboard widgets: each one is { el, update(client, live) }.
-// Readout, Indicator and Graph are Phase 1. Tunables and buttons are shown read-only
-// until Phase 2 adds confirm buttons and ACK handling.
+// Readout, Indicator, Graph (watch) and TuneNumber, Choice, Toggle, Button (control).
 
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { Kind, ValueType } from './protocol.js';
+import { TuneState, ButtonState, parseNumber, sameValue } from './tunables.js';
 
 // First line uses PestoLink green; the rest are picked to stay distinct on the grey cards.
 const SERIES_COLORS = ['#4dae50', '#ffb74d', '#64b5f6', '#f48fb1', '#ba68c8', '#4dd0e1', '#fff176', '#bcaaa4'];
@@ -69,29 +69,185 @@ export function createIndicator(id, entry) {
   };
 }
 
-// ---- Read-only placeholder for tunables and buttons (Phase 2 replaces these) ----
+// ---- Tunables: number / dropdown / toggle, each with its own confirm button (PRD §6.2) ----
+//
+// The widget only draws what its TunableModel (tunables.js) says. Typing calls
+// model.edit(); the confirm button or Enter calls model.confirm(); Esc calls model.revert().
 
-export function createReadonlyTunable(id, entry) {
-  const { root } = card(entry.name, 'dash-tunable');
-  const value = el('div', 'dash-readout-value', '—');
-  const range = entry.kind === Kind.TUNE_NUMBER ? `${formatValue(entry, entry.min)} – ${formatValue(entry, entry.max)}` : '';
-  const note = el('div', 'dash-muted', [range, 'changing arrives in the next update'].filter(Boolean).join(' · '));
-  root.append(value, note);
+const CONFIRM_ICON = {
+  [TuneState.SYNCED]: '✓',
+  [TuneState.EDITED]: '↵',
+  [TuneState.SENDING]: '',      // spinner (CSS)
+  [TuneState.CLAMPED]: '⚠',
+  [TuneState.REJECTED]: '✕',
+  [TuneState.NO_REPLY]: '✕',
+};
+
+// Value -> text for an input box (no rounding beyond what a float32 really holds).
+function inputText(entry, v) {
+  if (v === undefined || v === null) return '';
+  if (entry.valueType === ValueType.F32) return String(Number(Math.fround(v).toPrecision(7)));
+  return String(v);
+}
+
+// Shared parts of every tunable card: title with the "changed from code" dot + ↺,
+// the confirm button, and the note line under the control.
+function tunableShell(entry, model) {
+  const { root, head } = card(entry.name, 'dash-tunable');
+  const codeMark = el('span', 'dash-code-mark');
+  const dot = el('span', 'dash-code-dot', '●');
+  const reset = el('button', 'dash-reset', '↺');
+  reset.tabIndex = -1;
+  codeMark.append(dot, reset);
+  head.append(codeMark);
+  const row = el('div', 'dash-tune-row');
+  const confirm = el('button', 'dash-confirm', '✓');
+  confirm.tabIndex = -1;
+  const note = el('div', 'dash-tune-note', '');
+  root.append(row, note);
+
+  confirm.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();    // keep the cursor in the input
+    model.confirm();
+  });
+  reset.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    model.resetToCode();
+  });
+
+  function draw(live) {
+    const s = model.locked ? 'locked' : model.state;
+    root.dataset.state = s;
+    confirm.textContent = model.locked ? '🔒' : CONFIRM_ICON[model.state];
+    confirm.disabled = !live || !model.canConfirm || model.locked;
+    confirm.title = model.locked ? 'Disable the robot to change this'
+      : model.state === TuneState.NO_REPLY ? 'No reply. Click to try again.'
+      : model.state === TuneState.EDITED ? 'Send to robot (Enter). Esc puts the robot value back.'
+      : model.state === TuneState.SYNCED ? 'The robot has this value' : model.message;
+    const fromCode = model.changedFromCode;
+    codeMark.style.visibility = fromCode ? 'visible' : 'hidden';
+    reset.title = `Back to the code value (${formatValue(entry, entry.default)}). You still confirm it.`;
+    dot.title = `Changed from the code value (${formatValue(entry, entry.default)})`;
+    let text = '';
+    if (model.robotNote !== null) text = `robot: ${formatValue(entry, model.robotNote)}`;
+    else if (model.locked) text = 'disable robot to change';
+    else if (!model.draftValid) text = entry.valueType === ValueType.I32 ? 'not a whole number' : 'not a number';
+    else if ([TuneState.CLAMPED, TuneState.REJECTED, TuneState.NO_REPLY].includes(model.state)) text = model.message;
+    note.textContent = text;
+  }
+
+  return { root, row, confirm, draw };
+}
+
+export function createTuneNumber(id, entry, model) {
+  const shell = tunableShell(entry, model);
+  const wrap = el('div', 'dash-input-wrap');
+  const input = el('input', 'dash-input');
+  input.type = 'text';
+  input.inputMode = entry.valueType === ValueType.I32 ? 'numeric' : 'decimal';
+  input.spellcheck = false;
+  // Grey "min – max" inside the box; stays visible while typing (PRD W5).
+  const range = el('span', 'dash-range', `${formatValue(entry, entry.min)} – ${formatValue(entry, entry.max)}`);
+  wrap.append(input, range);
+  shell.row.append(wrap, shell.confirm);
+
+  input.addEventListener('input', () => model.edit(parseNumber(entry, input.value)));
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); model.confirm(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); model.revert(); input.value = inputText(entry, model.draft); }
+  });
+
   return {
-    el: root,
-    update(client) {
-      value.textContent = formatValue(entry, client.values.get(id)?.value);
+    el: shell.root,
+    update(client, live) {
+      // Only rewrite the box when the model's value differs from what's typed (so typing
+      // "0." isn't turned into "0" under your cursor).
+      if (model.draftValid && !sameValue(entry, parseNumber(entry, input.value), model.draft)) {
+        input.value = inputText(entry, model.draft);
+      }
+      input.disabled = !live || model.locked || model.state === TuneState.SENDING;
+      shell.draw(live);
     },
   };
 }
 
-export function createReadonlyButton(id, entry) {
+export function createChoice(id, entry, model) {
+  const shell = tunableShell(entry, model);
+  const select = el('select', 'dash-select');
+  entry.options.forEach((name, i) => {
+    const o = el('option', '', name);
+    o.value = String(i);
+    select.append(o);
+  });
+  shell.row.append(select, shell.confirm);
+  select.addEventListener('change', () => model.edit(Number(select.value)));
+  select.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); model.confirm(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); model.revert(); }
+  });
+  return {
+    el: shell.root,
+    update(client, live) {
+      if (model.draft !== undefined && select.value !== String(model.draft)) select.value = String(model.draft);
+      select.disabled = !live || model.locked || model.state === TuneState.SENDING;
+      shell.draw(live);
+    },
+  };
+}
+
+export function createToggle(id, entry, model) {
+  const shell = tunableShell(entry, model);
+  const sw = el('button', 'dash-switch');
+  sw.tabIndex = -1;
+  const knob = el('span', 'dash-switch-knob');
+  sw.append(knob);
+  shell.row.append(sw, shell.confirm);
+  sw.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (model.known) model.edit(!model.draft);
+  });
+  return {
+    el: shell.root,
+    update(client, live) {
+      sw.classList.toggle('on', model.draft === true);
+      sw.disabled = !live || model.locked || model.state === TuneState.SENDING;
+      shell.draw(live);
+    },
+  };
+}
+
+// ---- Button: one press, no confirm step; shows the robot's ACK ---------------------
+
+const BUTTON_ICON = {
+  [ButtonState.IDLE]: '',
+  [ButtonState.PRESSING]: '',   // spinner
+  [ButtonState.DONE]: '✓',
+  [ButtonState.REJECTED]: '✕',
+  [ButtonState.NO_REPLY]: '✕',
+};
+
+export function createButton(id, entry, model) {
   const { root } = card(entry.name, 'dash-button-card');
+  const row = el('div', 'dash-tune-row');
   const b = el('button', 'dash-button', entry.name);
-  b.disabled = true;
-  b.title = 'Buttons arrive in the next update';
-  root.append(b);
-  return { el: root, update() {} };
+  b.tabIndex = -1;
+  const status = el('span', 'dash-button-status', '');
+  const note = el('div', 'dash-tune-note', '');
+  row.append(b, status);
+  root.append(row, note);
+  b.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    model.press();
+  });
+  return {
+    el: root,
+    update(client, live) {
+      root.dataset.state = model.locked ? 'locked' : model.state;
+      status.textContent = model.locked ? '🔒' : BUTTON_ICON[model.state];
+      b.disabled = !live || model.locked || model.state === ButtonState.PRESSING;
+      note.textContent = model.locked ? 'disable robot to press' : model.message;
+    },
+  };
 }
 
 // ---- Graph: scrolling plot of one or more entries ---------------------------------

@@ -14,6 +14,7 @@
 import {
   PROTOCOL_VERSION, MsgIn, MsgOut, Kind, decodeOut, decodeSchemaBody, encodeIn, schemaHash, ProtocolError,
 } from './protocol.js';
+import { TunableModel, ButtonModel, isTunableKind } from './tunables.js';
 
 const HELLO_TIMEOUT_MS = 2000;     // robot should answer REQUEST_SCHEMA well within this
 const SCHEMA_STALL_MS = 3000;      // no schema progress for this long = ask again
@@ -25,6 +26,8 @@ const HEARTBEAT_MS = 100;          // CONTROL heartbeat period (PROTOCOL §6)
 const HEARTBEAT_GAP_MS = 400;
 const ENABLE_CONFIRM_MS = 1500;    // robot must report "enabled" within this, or we give up
 const RTT_KEEP = 10;               // round-trip samples kept; the minimum is shown
+const ACK_TIMEOUT_MS = 1000;       // PRD §6.2 "No reply" after ~1 s
+const ACK_FORGET_MS = 5000;        // a late ACK is still accepted until then
 
 export const DashState = Object.freeze({
   IDLE: 'idle',             // not attached to a robot
@@ -166,6 +169,7 @@ export class DashClient {
   tick() {
     const now = this.now();
     this._enableTick(now);
+    this._ackTick(now);
     // msgs/s over the last second
     while (this._arrivals.length && now - this._arrivals[0] > 1000) this._arrivals.shift();
     this.link.msgsPerSec = this._arrivals.length;
@@ -217,7 +221,8 @@ export class DashClient {
       case MsgOut.SCHEMA_END: return this._onSchemaEnd(m, now);
       case MsgOut.DATA: return this._onData(m, now);
       case MsgOut.STATUS: return this._onStatus(m, now);
-      default: return undefined; // ACK: task 2.4
+      case MsgOut.ACK: return this._onAck(m);
+      default: return undefined;
     }
   }
 
@@ -265,6 +270,7 @@ export class DashClient {
     if (complete && schemaHash(this._bodies) === this.hello.schemaHash && m.schemaHash === this.hello.schemaHash) {
       this.entries = this._pendingEntries;
       this.values = new Map();
+      this._buildControls();
       this._timeBase = null;
       this._tries = 0;
       this._setState(DashState.READY, '');
@@ -290,6 +296,7 @@ export class DashClient {
       }
       v.value = it.value;
       v.at = now;
+      this.controls.get(it.id)?.onRobotValue?.(it.value);
       v.robotTime = t;
       v.count++;
       if (e.kind === Kind.GRAPH) {
@@ -303,6 +310,61 @@ export class DashClient {
       }
     }
     this.dataVersion++;
+  }
+
+  // ---- tunables and buttons (PRD §6.2) ------------------------------------------
+
+  // One model per tunable/button, rebuilt whenever a new schema is accepted.
+  _buildControls() {
+    this.controls = new Map();
+    this.entries.forEach((e, id) => {
+      if (isTunableKind(e.kind)) this.controls.set(id, new TunableModel(id, e, this));
+      else if (e.kind === Kind.BUTTON) this.controls.set(id, new ButtonModel(id, e, this));
+    });
+  }
+
+  // "N unsent changes" in the header.
+  get unsentCount() {
+    let n = 0;
+    for (const c of this.controls.values()) if (c.unsent) n++;
+    return n;
+  }
+
+  // Sends a SET. `onResult` gets { ack } or { timeout: true } (and later { ack } if a late
+  // ACK still arrives). Returns the request id.
+  sendSet(entryId, value, onResult) {
+    const e = this.entries[entryId];
+    return this._request({ type: MsgIn.SET, entryId, valueType: e.valueType, value }, onResult);
+  }
+
+  press(entryId, onResult) {
+    return this._request({ type: MsgIn.PRESS, entryId }, onResult);
+  }
+
+  _request(msg, onResult) {
+    const requestId = this._reqId;
+    this._reqId = (this._reqId + 1) & 0xff;
+    this._pending.set(requestId, { onResult, sentAt: this.now(), timedOut: false });
+    this._send({ ...msg, requestId }).catch(() => {});   // a failed write shows up as "No reply"
+    return requestId;
+  }
+
+  _onAck(m) {
+    const p = this._pending.get(m.requestId);
+    if (!p) return;
+    this._pending.delete(m.requestId);
+    p.onResult({ ack: m });
+  }
+
+  _ackTick(now) {
+    for (const [id, p] of this._pending) {
+      if (!p.timedOut && now - p.sentAt > ACK_TIMEOUT_MS) {
+        p.timedOut = true;
+        p.onResult({ timeout: true });
+      }
+      if (now - p.sentAt > ACK_FORGET_MS) this._pending.delete(id);
+    }
+    for (const c of this.controls.values()) c.tick?.();
   }
 
   _onStatus(m, now) {
@@ -339,6 +401,8 @@ export class DashClient {
     this.hello = null;
     this.entries = [];
     this.values = new Map();
+    this.controls = new Map();
+    this._pending = new Map();
     this.status = null;
     this.robotTime = 0;
     this.dataVersion = 0;
