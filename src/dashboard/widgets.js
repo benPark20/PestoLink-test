@@ -6,7 +6,8 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { Kind, ValueType } from './protocol.js';
 
-const SERIES_COLORS = ['#7bd17e', '#ffb74d', '#64b5f6', '#e57373', '#ba68c8', '#4dd0e1', '#fff176', '#a1887f'];
+// First line uses PestoLink green; the rest are picked to stay distinct on the grey cards.
+const SERIES_COLORS = ['#4dae50', '#ffb74d', '#64b5f6', '#f48fb1', '#ba68c8', '#4dd0e1', '#fff176', '#bcaaa4'];
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -121,8 +122,9 @@ export function createGraph(title, members, prefs) {
   });
   windowSel.addEventListener('change', () => prefs.set('window', Number(windowSel.value)));
 
-  const axisStroke = '#eee';
-  const grid = { stroke: 'rgba(255,255,255,0.12)', width: 1 };
+  // White text like the rest of the page; faint white grid lines on the grey card.
+  const axisStroke = '#fff';
+  const grid = { stroke: 'rgba(255,255,255,0.18)', width: 1 };
   const units = [...new Set(members.map((m) => m.entry.units).filter(Boolean))].join(', ');
   const opts = {
     width: 400,
@@ -139,7 +141,7 @@ export function createGraph(title, members, prefs) {
       ...members.map((m, i) => ({
         label: m.entry.name,
         stroke: SERIES_COLORS[i % SERIES_COLORS.length],
-        width: 2,
+        width: 2.5,
         spanGaps: true,
         points: { show: false },
         value: (u, v) => (v == null ? '—' : formatValue(m.entry, v)),

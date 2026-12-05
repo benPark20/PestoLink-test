@@ -56,6 +56,8 @@ function buildEntries(sim) {
     // --- Other tab (no group): plain test signals.
     { kind: Kind.GRAPH, valueType: ValueType.F32, rateHz: 2, name: 'Battery', units: 'V', get: () => s.battery },
     { kind: Kind.GRAPH, valueType: ValueType.F32, rateHz: 20, name: 'Sine 1 Hz', get: () => Math.sin(2 * Math.PI * sim.now() / 1000) },
+    // No graph name on 'Sine 1 Hz', so this joins its plot by using its entry name.
+    { kind: Kind.GRAPH, valueType: ValueType.F32, rateHz: 10, name: 'Cosine 0.5 Hz', graph: 'Sine 1 Hz', get: () => Math.cos(Math.PI * sim.now() / 1000) },
     { kind: Kind.READOUT, valueType: ValueType.I32, rateHz: 5, name: 'Loop count', get: () => s.loops | 0 },
     { kind: Kind.INDICATOR, valueType: ValueType.BOOL, rateHz: 10, name: 'Enabled (robot view)', get: () => sim.enabled },
     { kind: Kind.TUNE_NUMBER, valueType: ValueType.I32, min: -10, max: 10, step: 1, default: 0, name: 'Untracked int', get: () => s.untracked, set: (v) => { s.untracked = v; } },
@@ -178,6 +180,7 @@ export class FakeRobot {
     this._updateTimes = [];
     this._writeInFlight = false;
     this._lastDeliveryAt = 0;
+    this._outbox = [];
   }
 
   // ---- Transport: the website side calls this --------------------------------
@@ -447,11 +450,20 @@ export class FakeRobot {
     out[1] = this._seq;                     // stamp the seq at send time
     this._seq = (this._seq + 1) & 0xff;
     // Notifications arrive in order, so never deliver one before the previous one.
+    // They wait in one ordered outbox: separate timers could swap two messages, because
+    // browsers round timer delays to whole milliseconds.
     const at = Math.max(this.now() + this._delay(), this._lastDeliveryAt);
     this._lastDeliveryAt = at;
-    this.schedule(() => {
+    this._outbox.push({ at, out });
+    this.schedule(() => this._flushOutbox(), at - this.now());
+  }
+
+  _flushOutbox() {
+    const now = this.now();
+    while (this._outbox.length && this._outbox[0].at <= now + 0.5) {
+      const { out } = this._outbox.shift();
       if (this.connected && this.onNotify) this.onNotify(out);
-    }, at - this.now());
+    }
   }
 
   _delay() {

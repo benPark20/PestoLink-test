@@ -187,9 +187,12 @@ export function createDashboard(host) {
       const tab = entry.group || OTHER_TAB;
       if (!tabNames.includes(tab)) tabNames.push(tab);
       if (entry.kind === Kind.GRAPH) {
-        const key = `${tab}\u0000${entry.graph || `\u0001${entry.name}`}`;
+        // No graph name = the entry's own name, so other entries can join it with
+        // .graph("<that name>") (e.g. Ramp joins Sine).
+        const title = entry.graph || entry.name;
+        const key = `${tab}\u0000${title}`;
         if (!graphs.has(key)) {
-          graphs.set(key, { tab, title: entry.graph || entry.name, members: [] });
+          graphs.set(key, { tab, title, members: [] });
           widgets.push({ tab, graphKey: key });   // placeholder keeps registration order
         }
         graphs.get(key).members.push({ id, entry });
