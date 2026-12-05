@@ -1,235 +1,529 @@
-/* PestoLink Dashboard panel (desktop only). Sizes use vw like the rest of the site.
+/* PestoLink Dashboard (desktop only) and the one-screen page layout around it (PRD 3.4).
  *
  * Colours come only from PestoLink's own theme tokens (styles.css), so the dashboard
  * matches the rest of the page in both light and dark mode:
- *   panel            var(--bg-container)  same as the Axis / connect / buttons panels
- *   cards, messages  var(--bg-settings)   same as the tiles inside those panels
+ *   panels           var(--bg-container)  same as the Axis / connect / buttons panels
+ *   cards, tiles     var(--bg-settings)   same as the tiles inside those panels
  *   small controls   var(--bg-button)     same as the floating buttons and toggles
  *   active / good    var(--alf-green)     same as "Connected" and pressed buttons
  *   problem / false  var(--dash-red)      same red as PestoLink's error statuses
  *   edited / clamped var(--dash-yellow) / var(--dash-orange): PRD §6.2 confirm states
  *                    (PestoLink's theme has no yellow/orange, so these are the only additions)
+ *
+ * Spacing is one system so everything lines up:
+ *   --dl-gap   8px  page padding, space between panels, divider thickness, card gaps
+ *   --dl-pad   8px  inside every panel
+ *   --dl-tile  6px  between tiles inside a panel (as in PestoLink's own panels)
+ *   radius: panels 14px, cards/tiles 8px, small controls 6px
  */
-:root { --dash-red: #eb5b5b; --dash-yellow: #f2c94c; --dash-orange: #f2994a; }
+:root {
+    --dash-red: #eb5b5b; --dash-yellow: #f2c94c; --dash-orange: #f2994a;
+    --dl-gap: 8px; --dl-pad: 8px; --dl-tile: 6px;
+    --dl-r-panel: 14px; --dl-r-card: 8px; --dl-r-small: 6px;
+    --dash-label: #6b6340;
+}
+html[data-theme="dark"] { --dash-label: #a8a8a8; }
 
-body.dashboard-visible {
-    height: auto;
-    min-height: 100vh;
-    justify-content: flex-start;
-    padding: 1vw 0 2vw;
-}
+/* ======================================================================================
+   Page layout (pageLayout.js): dashboard on top; icons | 3 panels | terminal below.
+   ====================================================================================== */
 
-.dash-panel {
-    display: none;
-    flex-direction: column;
-    gap: 0.8vw;
-    width: 84vw;
-    margin: 1vw;
-    padding: 1.2vw 1.5vw;
-    background: var(--bg-container);
-    border-radius: 2vw;
-    font-size: 1.2vw;
+body.dash-layout {
+    display: block;
+    height: 100vh;
+    overflow: hidden;
 }
-body.dashboard-visible .dash-panel { display: flex; }
-body.mobile-mode .dash-panel { display: none !important; }
+body.dash-layout #hack-spacer { display: none; }
 
-.dash-header {
-    display: flex;
-    align-items: center;
-    gap: 1vw;
-    flex-wrap: wrap;
-    /* Text sits on a grey tile, never directly on the panel (unreadable on beige). */
-    background: var(--bg-settings);
-    border-radius: 1vw;
-    padding: 0.5vw 0.8vw;
-}
-.dash-state {
-    padding: 0.2vw 0.8vw;
-    border-radius: 1vw;
-    background: var(--bg-button);
-}
-.dash-state[data-kind="ok"]    { background: var(--alf-green); }
-.dash-state[data-kind="warn"]  { background: var(--dash-red); }
-.dash-state[data-kind="bad"]   { background: var(--dash-red); }
-.dash-state[data-kind="muted"] { background: var(--bg-button); }
-.dash-robot { font-size: 1.4vw; }
-.dash-health {
-    margin-left: auto;
-    font-weight: normal;
-    opacity: 0.85;
-}
-.dash-message {
-    background: var(--bg-settings);
-    border-radius: 1vw;
-    padding: 0.5vw 0.8vw;
-    font-weight: normal;
-}
-
-.dash-tabs { display: flex; gap: 0.5vw; flex-wrap: wrap; }
-.dash-tab {
-    padding: 0.3vw 1vw;
-    border-radius: 0.8vw;
-    background: var(--bg-button);
-    cursor: pointer;
-    font-size: 1.2vw;
-}
-.dash-tab:hover { background: var(--bg-button-hover); }
-.dash-tab.active { background: var(--alf-green); }
-
-.dash-grid {
+.dl-root {
+    box-sizing: border-box;
+    height: 100vh;
+    padding: var(--dl-gap);
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(16vw, 1fr));
-    gap: 0.8vw;
+    grid-template-rows: minmax(0, 1fr) var(--dl-gap) var(--dl-bottom, 300px);
+    font-size: 15px;
 }
-.dash-card {
-    background: var(--bg-settings);
-    border-radius: 1vw;
-    padding: 0.7vw 0.9vw;
+.dl-dash { min-height: 0; display: flex; }
+.dl-dash #dashboard-host { flex: 1; min-width: 0; display: flex; }
+
+.dl-bottom {
+    min-height: 0;
+    display: grid;
+    grid-template-columns: var(--dl-inputs, 1100px) var(--dl-gap) minmax(0, 1fr);
+}
+.dl-root.no-terminal .dl-bottom { grid-template-columns: minmax(0, 1fr); }
+.dl-root.no-terminal .dl-split-v { display: none; }
+
+/* Dividers: the gap between areas is the handle. */
+.dl-split { position: relative; z-index: 3; touch-action: none; }
+.dl-split::before {
+    content: '';
+    position: absolute;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.45);
+    transition: background 0.15s;
+}
+.dl-split-h { cursor: row-resize; }
+.dl-split-h::before { left: calc(50% - 30px); width: 60px; top: calc(50% - 2px); height: 4px; }
+.dl-split-v { cursor: col-resize; }
+.dl-split-v::before { top: calc(50% - 30px); height: 60px; left: calc(50% - 2px); width: 4px; }
+.dl-split:hover::before, .dl-split.active::before { background: #fff; }
+.dl-split.at-limit::before { background: var(--dash-red); }
+
+/* ---- X: ⟳ 🎮 ⚙ column + PestoLink's three panels, condensed ---- */
+.dl-inputs {
     min-width: 0;
-    transition: opacity 0.2s;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: var(--dl-gap);
 }
-.dash-card-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5vw;
-    font-size: 1.1vw;
-    opacity: 0.9;
-    margin-bottom: 0.3vw;
+.dl-icons { display: grid; grid-template-rows: repeat(3, minmax(0, 1fr)); gap: var(--dl-gap); min-height: 0; }
+.dl-icons .floating-button {
+    position: static;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    font-size: clamp(20px, 3.2vh, 34px);
+    border-radius: var(--dl-r-panel);
+    background-color: var(--bg-container);
+    box-shadow: none;
+}
+.dl-icons .floating-button:hover { background-color: var(--bg-button-hover); }
+
+.dl-inputs #user-container {
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: var(--dl-gap);
+    align-items: stretch;
+}
+.dl-inputs .container {
+    margin: 0;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    padding: var(--dl-pad);
+    border-radius: var(--dl-r-panel);
+    container-type: size;
+}
+.dl-inputs :is(#left-panel, #interface, #right-panel) { width: auto; height: auto; padding: var(--dl-pad); margin: 0; }
+
+/* Axis panel (gamepad-axes-card): name | value | bar, four rows that fill the panel. */
+.dl-inputs .gamepad-axes-card {
+    padding: 0;
+    gap: var(--dl-tile);
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+.dl-inputs .gamepad-axes-card div { font-size: clamp(13px, min(9cqh, 6cqw), 30px); }
+.dl-inputs .slider-non { border-radius: var(--dl-r-card); padding: 0 clamp(6px, 3cqw, 14px); white-space: nowrap; }
+.dl-inputs .slider-bar { width: auto; border-radius: var(--dl-r-card); }
+
+/* Buttons panel (gamepad-buttons-card): 4 x 4. */
+.dl-inputs .gamepad-buttons-card {
+    padding: 0;
+    gap: var(--dl-tile);
+    grid-template-rows: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.dl-inputs .gamepad-buttons-card button {
+    font-size: clamp(13px, min(9cqh, 8cqw), 30px);
+    border-radius: var(--dl-r-card);
+    min-height: 0;
+}
+/* Mobile-layout cards never show here (mobile mode turns this layout off). */
+
+/* Connect panel, top to bottom: [🔗][battery] / status (robot name) / toggles / health / Enable. */
+.dl-inputs #interface {
+    grid-gap: var(--dl-tile);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1.3fr);
+    gap: var(--dl-tile);
+}
+.dl-inputs #ble-button {
+    border-radius: var(--dl-r-card);
+    font-size: clamp(16px, 10cqh, 34px);
+    min-height: 0;
+    box-shadow: none;
+}
+.dl-inputs #telemetry {
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    border-radius: var(--dl-r-card);
+    font-size: clamp(13px, 8cqh, 28px);
+}
+.dl-inputs #ble-status {
+    height: auto;
+    min-height: 0;
+    border-radius: var(--dl-r-card);
+    font-size: clamp(13px, 8cqh, 28px);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
-.dash-graph { grid-column: span 2; }
+/* Mobile Layout + Terminal side by side in one tile; label over switch when narrow. */
+.dl-inputs #settings-grid {
+    height: auto;
+    min-height: 0;
+    padding: 4px var(--dl-pad);
+    border-radius: var(--dl-r-card);
+    grid-template-columns: auto auto auto auto;
+    justify-content: space-evenly;
+    column-gap: 10px;
+}
+.dl-inputs .settings-label { font-size: clamp(11px, min(6cqh, 4cqw), 17px); white-space: nowrap; }
+.dl-inputs .settings-toggle { width: 40px; height: 22px; }
+.dl-inputs .toggle-round { border-radius: 11px; }
+.dl-inputs .toggle-nub { width: 16px; height: 16px; left: 3px; bottom: 3px; }
+.dl-inputs .toggle-round.active .toggle-nub,
+body.mobile-mode .dl-inputs #toggle-mobile-layout .toggle-nub,
+body.terminal-visible .dl-inputs #toggle-terminal .toggle-nub { transform: translateX(18px); }
+@container (max-width: 250px) {
+    .dl-inputs #settings-grid { grid-template-columns: auto auto; justify-content: space-evenly; row-gap: 2px; }
+}
 
-.dash-readout-line { display: flex; align-items: baseline; }
-.dash-readout-value { font-size: 2.4vw; font-variant-numeric: tabular-nums; }
-.dash-units { font-size: 1.2vw; opacity: 0.8; margin-left: 0.3vw; }
-.dash-muted { font-size: 0.95vw; font-weight: normal; opacity: 0.7; }
+/* Health line + the one Enable button (from dashboard.js). */
+.dash-conn { display: contents; }
+.dash-conn-health {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 8px;
+    font-weight: normal;
+    font-size: clamp(11px, min(4.5cqh, 4.6cqw), 14px);
+    color: var(--dash-label);
+    text-align: center;
+    line-height: 1.3;
+}
+.dash-state {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: var(--dl-r-small);
+    background: var(--bg-button);
+    color: #fff;
+    font-weight: bold;
+}
+.dash-state[data-kind="ok"]    { background: var(--alf-green); }
+.dash-state[data-kind="warn"],
+.dash-state[data-kind="bad"]   { background: var(--dash-red); }
+.dash-enable {
+    grid-column: 1 / -1;
+    min-height: 0;
+    border: none;
+    border-radius: var(--dl-r-card);
+    font: inherit;
+    color: #fff;
+    cursor: pointer;
+    letter-spacing: 0.03em;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    line-height: 1.15;
+    overflow: hidden;
+    background: var(--dash-red);
+}
+.dash-enable-text { font-size: clamp(15px, 9cqh, 30px); }
+.dash-enable-sub { font-size: clamp(10px, 4cqh, 14px); font-weight: normal; opacity: 0.9; letter-spacing: 0; }
+.dash-enable[data-state="enabled"] { background: var(--alf-green); }
+.dash-enable:is([data-state="enabling"], [data-state="disabling"]) { background: var(--dash-yellow); color: #222; }
+.dash-enable[data-state="unavailable"] { background: var(--bg-settings); cursor: default; }
+.dash-enable:not(:disabled):hover { filter: brightness(1.08); }
 
+/* ---- Y: terminal ---- */
+.dl-bottom #terminal-container {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: var(--dl-pad);
+    border-radius: var(--dl-r-panel);
+    background: var(--bg-container);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--dl-tile);
+}
+.dl-bottom #terminal-container::before {
+    content: 'Terminal';
+    grid-row: 1;
+    grid-column: 1;
+    align-self: center;
+    color: var(--dash-label);
+}
+.dl-bottom #terminal-container button {
+    position: static;
+    width: 30px;
+    height: 26px;
+    font-size: 15px;
+    border-radius: var(--dl-r-small);
+    box-shadow: none;
+    grid-row: 1;
+}
+.dl-bottom #terminal-lock-button { grid-column: 2; }
+.dl-bottom #terminal-clear-button { grid-column: 3; }
+.dl-bottom #terminal-log {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    min-height: 0;
+    overflow: auto;
+    background: var(--bg-settings);
+    border-radius: var(--dl-r-card);
+    padding: var(--dl-pad) 10px;
+    font-size: 14px;
+    line-height: 1.6;
+    user-select: text;
+}
+
+/* ======================================================================================
+   Dashboard panel
+   ====================================================================================== */
+
+.dash-panel {
+    display: none;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    gap: var(--dl-gap);
+    padding: var(--dl-pad);
+    background: var(--bg-container);
+    border-radius: var(--dl-r-panel);
+    font-size: 15px;
+}
+body.dash-layout .dash-panel { display: flex; }
+
+.dash-message {
+    background: var(--bg-settings);
+    border-radius: var(--dl-r-card);
+    padding: 6px 10px;
+    font-weight: normal;
+}
+
+.dash-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.dash-section { display: flex; flex-direction: column; gap: var(--dl-tile); }
+.dash-section-title {
+    color: var(--dash-label);
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0 0 2px;
+    border-bottom: 2px solid rgba(128, 128, 128, 0.15);
+}
+.dash-body.single .dash-section-title { display: none; }
+
+.dash-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-auto-rows: 36px;
+    grid-auto-flow: row dense;
+    gap: var(--dl-gap);
+}
+
+/* Footer: Values … (left)   [All | groups] [✎ Arrange] (right) */
+.dash-foot {
+    display: flex;
+    align-items: center;
+    gap: var(--dl-gap);
+    min-height: 30px;
+    flex-wrap: wrap;
+}
+.dash-values-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dl-gap);
+    margin-right: auto;
+    color: var(--dash-label);
+    min-width: 0;
+}
+.dash-values-row > * { flex: none; }
+.dash-values-note { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: normal; }
+.dash-values-note[data-bad="1"] { color: var(--dash-red); }
+.dash-source {
+    padding: 4px 10px;
+    border-radius: var(--dl-r-small);
+    background: var(--bg-button);
+    color: #fff;
+}
+.dash-source[data-kind="saved"] { background: var(--alf-green); }
+.dash-unsent { color: #c79a00; }
+html[data-theme="dark"] .dash-unsent { color: var(--dash-yellow); }
+.dash-arrange-help { display: none; margin-right: auto; color: var(--dash-label); font-weight: normal; align-items: center; gap: 4px; }
+.dash-arrange-help b { color: #c79a00; }
+html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
+.dash-arrange-help .dash-small-button { margin-left: var(--dl-gap); }
+.arranging .dash-arrange-help { display: flex; }
+.arranging .dash-values-row { display: none !important; }
+
+.dash-small-button, .dash-small-select {
+    background: var(--bg-button);
+    border-radius: var(--dl-r-small);
+    padding: 4px 10px;
+    font-size: 14px;
+    cursor: pointer;
+    color: #fff;
+}
+.dash-small-button:hover:not(:disabled) { background: var(--bg-button-hover); }
+.dash-small-button:disabled { opacity: 0.5; cursor: default; }
+.dash-small-button[data-armed="1"] { background: var(--dash-yellow); color: #222; }
+.dash-clear[data-armed="1"] { background: var(--dash-red); color: #fff; }
+.dash-small-select option { color: black; }
+.dash-arrange.on { background: var(--dash-yellow); color: #222; }
+
+.dash-tabs { display: inline-flex; border-radius: var(--dl-r-small); overflow: hidden; background: var(--bg-button); }
+.dash-tab { padding: 4px 12px; font-size: 14px; cursor: pointer; background: transparent; color: #fff; }
+.dash-tab:hover { background: var(--bg-button-hover); }
+.dash-tab.active { background: var(--alf-green); }
+
+/* ---- cards ---- */
+.dash-card {
+    position: relative;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-settings);
+    border-radius: var(--dl-r-card);
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: var(--dl-gap);
+    overflow: hidden;
+    transition: opacity 0.2s;
+}
+.dash-card-title {
+    font-size: 14px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* Readout: name … value units; the value grows with the card's height. */
+.dash-readout { justify-content: space-between; container-type: size; }
+.dash-readout .dash-card-title { flex: 0 1 auto; }
+.dash-readout-line { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.dash-readout-value { font-size: clamp(18px, 55cqh, 64px); font-variant-numeric: tabular-nums; }
+.dash-units { font-size: 13px; opacity: 0.8; }
+.dash-readout[data-rows="1"] .dash-readout-value { font-size: 19px; }
+
+/* Indicator: ● name */
 .dash-light {
-    width: 2.6vw;
-    height: 2.6vw;
+    flex: none;
+    width: 15px;
+    height: 15px;
     border-radius: 50%;
     background: var(--bg-button);
 }
 .dash-light.on  { background: var(--alf-green); }
 .dash-light.off { background: var(--dash-red); }
 
-.dash-graph-controls { display: flex; gap: 0.4vw; }
-.dash-small-button, .dash-small-select {
-    background: var(--bg-button);
-    border-radius: 0.6vw;
-    padding: 0.15vw 0.6vw;
-    font-size: 0.95vw;
-    cursor: pointer;
-}
-.dash-small-button:hover { background: var(--bg-button-hover); }
-.dash-small-select option { color: black; }
+/* Button: the whole card is the button. */
+.dash-button-card { padding: 4px; }
 .dash-button {
-    background: var(--bg-button);
-    border-radius: 0.8vw;
-    padding: 0.4vw 1vw;
-    font-size: 1.1vw;
-}
-.dash-button:disabled { opacity: 0.5; cursor: not-allowed; }
-
-/* uPlot legend/labels on the dark card */
-.dash-plot .u-legend { color: #eee; font-size: 0.95vw; font-weight: normal; }
-.dash-plot .u-legend .u-marker { border-radius: 50%; }
-
-/* Stale / no data: grey everything and say so (PRD W8). */
-.dash-panel.not-live .dash-grid { opacity: 0.45; filter: grayscale(1); }
-.dash-panel.not-live .dash-card-title::after {
-    content: 'stale';
-    font-size: 0.85vw;
-    padding: 0 0.4vw;
-    border-radius: 0.4vw;
-    background: var(--bg-button);
-}
-
-/* Enable/Disable row (PRD §6.1, §7). The banner shows the ROBOT's reported state. */
-.dash-enable-row {
-    display: flex;
-    align-items: center;
-    gap: 1vw;
-    background: var(--bg-settings);
-    border-radius: 1vw;
-    padding: 0.5vw 0.8vw;
-}
-.dash-enable-banner {
-    min-width: 11vw;
-    padding: 0.2vw 0.8vw;
-    border-radius: 1vw;
-    font-size: 1.4vw;
-    background: var(--dash-red);
-}
-.dash-enable-row[data-state="enabled"] .dash-enable-banner { background: var(--alf-green); }
-.dash-enable-row[data-state="enabling"] .dash-enable-banner,
-.dash-enable-row[data-state="disabling"] .dash-enable-banner { background: var(--bg-button); }
-.dash-enable-button {
-    padding: 0.3vw 1.4vw;
-    border-radius: 0.8vw;
+    position: relative;
+    width: 100%;
+    height: 100%;
     border: none;
+    border-radius: var(--dl-r-small);
     background: var(--bg-button);
-    color: inherit;
+    color: #fff;
     font: inherit;
-    font-size: 1.3vw;
+    font-size: 14px;
     cursor: pointer;
+    padding: 0 24px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
-.dash-enable-button:hover:not(:disabled) { background: var(--bg-button-hover); }
-.dash-enable-button:disabled { opacity: 0.4; cursor: default; }
-.dash-enable-row[data-state="enabled"] .dash-enable-button,
-.dash-enable-row[data-state="enabling"] .dash-enable-button { background: var(--dash-red); }
-.dash-enable-hint { opacity: 0.7; font-weight: normal; }
-.dash-enable-reason { font-weight: normal; }
+.dash-button:hover:not(:disabled) { background: var(--bg-button-hover); }
+.dash-button:disabled { opacity: 0.55; cursor: not-allowed; }
+.dash-button-status { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 13px; }
+.dash-button-card[data-state="done"] .dash-button-status { color: var(--alf-green); }
+.dash-button-card:is([data-state="rejected"], [data-state="no-reply"]) .dash-button-status { color: var(--dash-red); }
 
-/* ---- Tunables (PRD §6.2): input + its own confirm button ---------------------------- */
-.dash-unsent { margin-left: auto; color: var(--dash-yellow); }
-.dash-tune-row { display: flex; align-items: center; gap: 0.5vw; }
-.dash-input-wrap { position: relative; flex: 1; min-width: 0; }
+/* Graph: title + legend + controls, then the plot fills the rest. */
+.dash-graph { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 10px 4px; }
+.dash-graph > .dash-card-title { display: flex; align-items: center; gap: 12px; flex: none; }
+.dash-legend { display: flex; gap: 12px; min-width: 0; overflow: hidden; font-size: 13px; }
+.dash-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.dash-legend-swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.dash-graph-controls { display: flex; gap: 6px; margin-left: auto; flex: none; }
+.dash-graph .dash-small-button, .dash-graph .dash-small-select { padding: 2px 8px; font-size: 12px; }
+.dash-plot { flex: 1; min-height: 0; overflow: hidden; }
+
+/* ---- Tunables (PRD §6.2): one line = [name ● ↺ / note] [control] [confirm] ---- */
+.dash-tunable { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 46%) 30px; gap: var(--dl-tile); }
+.dash-tunable:has(.dash-switch) { grid-template-columns: minmax(0, 1fr) auto 30px; }
+.dash-tune-label { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.dash-tune-label .dash-card-title { display: flex; align-items: center; gap: 5px; }
+.dash-tune-name { overflow: hidden; text-overflow: ellipsis; }
+.dash-tune-note {
+    font-size: 11px;
+    font-weight: normal;
+    line-height: 1.1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    display: none;
+}
+.dash-tunable.has-note .dash-tune-note { display: block; }
+.dash-input-wrap { position: relative; min-width: 0; }
 .dash-input, .dash-select {
     width: 100%;
+    height: 26px;
     box-sizing: border-box;
     background: var(--bg-button);
-    color: inherit;
+    color: #fff;
     font: inherit;
-    font-size: 1.3vw;
+    font-size: 15px;
     font-variant-numeric: tabular-nums;
-    border: 0.15vw solid transparent;
-    border-radius: 0.6vw;
-    padding: 0.25vw 0.5vw;
+    border: 2px solid transparent;
+    border-radius: var(--dl-r-small);
+    padding: 0 6px;
     outline: none;
 }
-.dash-input { padding-right: 6vw; }     /* room for the grey range label */
+.dash-input { padding-right: 58px; }    /* room for the grey range label */
 .dash-select option { color: black; }
-.dash-input:focus, .dash-select:focus { border-color: rgba(255, 255, 255, 0.5); }
-/* Grey "min – max" label inside the box; stays visible while typing (PRD W5). */
+.dash-input:focus, .dash-select:focus { border-color: rgba(255, 255, 255, 0.55); }
+/* Grey "min – max" inside the box; stays visible while typing (PRD W5). */
 .dash-range {
     position: absolute;
-    right: 0.6vw;
+    right: 7px;
     top: 50%;
     transform: translateY(-50%);
-    font-size: 0.85vw;
+    font-size: 11px;
     font-weight: normal;
-    opacity: 0.6;
+    opacity: 0.65;
     pointer-events: none;
     white-space: nowrap;
 }
 .dash-confirm {
-    flex: none;
-    width: 2.4vw;
-    height: 2.2vw;
+    width: 30px;
+    height: 26px;
     border: none;
-    border-radius: 0.6vw;
+    border-radius: var(--dl-r-small);
     background: var(--bg-button);
     color: inherit;
     font: inherit;
-    font-size: 1.2vw;
+    font-size: 14px;
     cursor: pointer;
+    padding: 0;
 }
 .dash-confirm:disabled { cursor: default; }
-.dash-tune-note { min-height: 1.2vw; font-size: 0.9vw; font-weight: normal; opacity: 0.85; margin-top: 0.2vw; }
 
 /* State colours: border on the control, colour on the button. */
 .dash-tunable[data-state="synced"] .dash-confirm { color: var(--alf-green); }
@@ -240,18 +534,19 @@ body.mobile-mode .dash-panel { display: none !important; }
 .dash-tunable[data-state="clamped"] .dash-confirm { color: var(--dash-orange); }
 .dash-tunable:is([data-state="rejected"], [data-state="no-reply"]) :is(.dash-input, .dash-select, .dash-switch) { border-color: var(--dash-red); }
 .dash-tunable:is([data-state="rejected"], [data-state="no-reply"]) .dash-confirm { color: var(--dash-red); }
-.dash-tunable[data-state="no-reply"] .dash-confirm:not(:disabled) { background: var(--dash-red); color: inherit; }
+.dash-tunable[data-state="no-reply"] .dash-confirm:not(:disabled) { background: var(--dash-red); color: #fff; }
 .dash-tunable[data-state="locked"] :is(.dash-input, .dash-select, .dash-switch) { opacity: 0.5; }
-.dash-tunable:is([data-state="rejected"], [data-state="no-reply"], [data-state="clamped"]) .dash-tune-note { opacity: 1; }
+.dash-tunable[data-state="clamped"] .dash-tune-note { color: var(--dash-orange); }
+.dash-tunable:is([data-state="rejected"], [data-state="no-reply"]) .dash-tune-note { color: #ffb3b3; }
 
 /* Spinner while waiting for the robot's ACK. */
 .dash-tunable[data-state="sending"] .dash-confirm::after,
 .dash-button-card[data-state="pressing"] .dash-button-status::after {
     content: '';
     display: inline-block;
-    width: 0.9vw;
-    height: 0.9vw;
-    border: 0.18vw solid currentColor;
+    width: 11px;
+    height: 11px;
+    border: 2px solid currentColor;
     border-right-color: transparent;
     border-radius: 50%;
     animation: dash-spin 0.7s linear infinite;
@@ -259,27 +554,27 @@ body.mobile-mode .dash-panel { display: none !important; }
 }
 @keyframes dash-spin { to { transform: rotate(360deg); } }
 
-/* "Changed from code" dot + ↺ reset, in the card title. */
-.dash-code-mark { display: inline-flex; align-items: center; gap: 0.3vw; }
-.dash-code-dot { color: var(--dash-yellow); font-size: 0.8vw; }
+/* "Changed from code" dot + ↺ reset, next to the name. */
+.dash-code-mark { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.dash-code-dot { color: var(--dash-yellow); font-size: 10px; }
 .dash-reset {
     border: none;
     background: var(--bg-button);
     color: inherit;
-    border-radius: 0.5vw;
-    padding: 0 0.4vw;
-    font-size: 1vw;
+    border-radius: 4px;
+    padding: 0 4px;
+    font-size: 12px;
+    line-height: 16px;
     cursor: pointer;
 }
 
 /* Toggle switch. */
 .dash-switch {
     position: relative;
-    flex: none;
-    width: 4vw;
-    height: 2.1vw;
-    border: 0.15vw solid transparent;
-    border-radius: 1.1vw;
+    width: 40px;
+    height: 22px;
+    border: 2px solid transparent;
+    border-radius: 11px;
     background: var(--bg-button);
     cursor: pointer;
     padding: 0;
@@ -287,42 +582,38 @@ body.mobile-mode .dash-panel { display: none !important; }
 .dash-switch.on { background: var(--alf-green); }
 .dash-switch-knob {
     position: absolute;
-    top: 0.2vw;
-    left: 0.25vw;
-    width: 1.5vw;
-    height: 1.5vw;
+    top: 1px;
+    left: 1px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: #fff;
     transition: left 0.15s;
 }
-.dash-switch.on .dash-switch-knob { left: 2.1vw; }
+.dash-switch.on .dash-switch-knob { left: 19px; }
 
-/* Buttons. */
-.dash-button { cursor: pointer; border: none; color: inherit; font: inherit; }
-.dash-button:hover:not(:disabled) { background: var(--bg-button-hover); }
-.dash-button-status { font-size: 1.2vw; }
-.dash-button-card[data-state="done"] .dash-button-status { color: var(--alf-green); }
-.dash-button-card:is([data-state="rejected"], [data-state="no-reply"]) .dash-button-status { color: var(--dash-red); }
+/* ---- Stale / no data: grey everything and say so (PRD W8) ---- */
+.dash-panel.not-live .dash-body { opacity: 0.45; filter: grayscale(1); }
+.dash-panel.not-live .dash-body.single::before { content: 'stale'; color: var(--dash-label); }
+.dash-panel.not-live .dash-section-title::after {
+    content: ' · stale';
+    text-transform: none;
+    letter-spacing: 0;
+}
 
-/* ---- Values row: source badge + Save / Clear (PRD W10) ------------------------------ */
-.dash-values-row {
-    display: flex;
-    align-items: center;
-    gap: 0.8vw;
-    background: var(--bg-settings);
-    border-radius: 0.8vw;
-    padding: 0.4vw 0.8vw;
-    font-size: 1.1vw;
+/* ---- Arrange mode (PRD W7) ---- */
+.dash-resize { display: none; }
+.arranging .dash-card { cursor: grab; outline: 1px dashed rgba(255, 255, 255, 0.6); outline-offset: -1px; user-select: none; }
+.arranging .dash-card > :not(.dash-resize) { pointer-events: none; }
+.arranging .dash-card.dragging { cursor: grabbing; opacity: 0.75; outline: 2px dashed #fff; z-index: 5; }
+.arranging .dash-resize { display: block; position: absolute; z-index: 4; touch-action: none; }
+.arranging .dash-resize.both {
+    right: 1px; bottom: 1px; width: 14px; height: 14px; cursor: nwse-resize;
+    border-right: 3px solid var(--dash-yellow); border-bottom: 3px solid var(--dash-yellow); border-radius: 2px;
 }
-.dash-values-label { opacity: 0.8; }
-.dash-source {
-    padding: 0.15vw 0.6vw;
-    border-radius: 0.6vw;
-    background: var(--bg-button);
+.arranging .dash-resize.width {
+    right: 0; top: 0; bottom: 0; width: 10px; cursor: ew-resize;
 }
-.dash-source[data-kind="saved"] { background: var(--alf-green); }
-.dash-small-button[data-armed="1"] { background: var(--dash-yellow); color: #222; }
-.dash-clear[data-armed="1"] { background: var(--dash-red); color: inherit; }
-.dash-small-button:disabled { opacity: 0.5; cursor: default; }
-.dash-values-note { font-weight: normal; opacity: 0.9; }
-.dash-values-note[data-bad="1"] { color: var(--dash-red); opacity: 1; }
+.arranging .dash-resize.width::after {
+    content: ''; position: absolute; right: 2px; top: 25%; bottom: 25%; width: 4px; border-radius: 2px; background: var(--dash-yellow);
+}

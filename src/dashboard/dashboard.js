@@ -1,14 +1,22 @@
-// The dashboard panel: header with link health, tabs by group, and a grid of widgets.
+// The dashboard: the panel above the driving controls (PRD §6.1, 3.4 layout).
+//
+//   ┌ dashboard panel ─────────────────────────────────────────────────────────┐
+//   │ (message, when there is one)                                             │
+//   │ sections: one per group, cards on a 12-column grid (arrangeable)         │
+//   │ Values: [badge] [Save] [Clear] [Config.h]  1 unsent …  [All|groups] [✎]  │
+//   └──────────────────────────────────────────────────────────────────────────┘
+//   connection panel (pageLayout.js mounts these in PestoLink's connect panel):
+//     [Live] link health      and the one ENABLE / DISABLED button
 //
 // index.js calls:
 //   dashboard.attachGatt(service, robotName, writeQueue)  after connecting (Web Bluetooth)
 //   dashboard.detach()                                     on disconnect
 //   dashboard.setVisible(bool)                             from the Settings toggle
-// With ?fakerobot=1 in the URL, a "Connect fake robot" button appears instead (PRD W12).
+// With ?fakerobot=1 in the URL, a "Connect fake robot" button appears (PRD W12).
 //
-// Enable/Disable (PRD §7): the ENABLE button, spacebar (always disables, never enables),
-// and losing window focus or hiding the tab (disables). The banner shows what the ROBOT
-// reports in its STATUS, not just what the button was set to.
+// Enable/Disable (PRD §7): one button whose text and colour show the ROBOT's reported
+// state; spacebar always disables (never enables); losing window focus or hiding the tab
+// disables.
 //
 // Save to robot / Clear saved (PRD §8): the badge shows what the robot reports (code values,
 // or saved values with the date). Save warns first if there are unsent changes; Clear always
@@ -22,8 +30,12 @@ import { BleWriteQueue } from './bleWriteQueue.js';
 import {
   createReadout, createIndicator, createGraph, createTuneNumber, createChoice, createToggle, createButton,
 } from './widgets.js';
+import {
+  COLUMNS, ROW_PX, GAP_PX, sizeRule, cardKey, clampSize, sizeOf, orderSection, cellsFor, cleanSaved,
+} from './arrange.js';
 
 const OTHER_TAB = 'Other';
+const ALL_TAB = 'All';
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -32,7 +44,7 @@ function el(tag, cls, text) {
   return e;
 }
 
-// Small per-robot preferences in localStorage (selected tab, graph windows).
+// Small per-robot preferences in localStorage (selected tab, graph windows, card layout).
 function prefsFor(robotName, scope) {
   const key = `dash:${robotName}:${scope}`;
   let data = {};
@@ -40,6 +52,8 @@ function prefsFor(robotName, scope) {
   return {
     get: (k) => data[k],
     set: (k, v) => { data[k] = v; localStorage.setItem(key, JSON.stringify(data)); },
+    all: () => data,
+    replace: (d) => { data = d; localStorage.setItem(key, JSON.stringify(data)); },
   };
 }
 
@@ -49,53 +63,66 @@ export function createDashboard(host) {
   // ---- static skeleton ----
   const panel = el('section', 'dash-panel');
   panel.id = 'dashboard-panel';
-  const header = el('div', 'dash-header');
-  const stateBadge = el('span', 'dash-state', 'Not connected');
-  const robotLabel = el('span', 'dash-robot', '');
-  const health = el('span', 'dash-health', '');
-  header.append(stateBadge, robotLabel, health);
-  let fakeButton = null;
-  if (fakeMode) {
-    fakeButton = el('button', 'dash-small-button', 'Connect fake robot');
-    header.append(fakeButton);
-  }
-  // Enable row: ● DISABLED  [ ENABLE ]  space = disable   (reason for the last auto-disable)
-  const enableRow = el('div', 'dash-enable-row');
-  const enableBanner = el('span', 'dash-enable-banner', '● DISABLED');
-  const enableButton = el('button', 'dash-enable-button', 'ENABLE');
-  enableButton.tabIndex = -1;   // never keyboard-focused, so space/enter can't "press" it
-  const enableHint = el('span', 'dash-enable-hint', 'space = disable');
-  const enableReason = el('span', 'dash-enable-reason', '');
-  const unsent = el('span', 'dash-unsent', '');   // "N unsent changes" (PRD §6.2)
-  enableRow.append(enableBanner, enableButton, enableHint, enableReason, unsent);
-  // Values row: Values: [Code values]  [Save to robot] [Clear saved]  (PRD §6.1, W10)
+  const message = el('div', 'dash-message', '');
+  const body = el('div', 'dash-body');          // scrolls; holds the sections
+  const foot = el('div', 'dash-foot');
+
+  // Footer, left: Values: [Code values]  [Save to robot] [Clear saved] [Config.h ⬇]  N unsent  note
   const valuesRow = el('div', 'dash-values-row');
   const sourceBadge = el('span', 'dash-source', '');
   const saveButton = el('button', 'dash-small-button dash-save', 'Save to robot');
   const clearButton = el('button', 'dash-small-button dash-clear', 'Clear saved');
   const configButton = el('button', 'dash-small-button dash-config', 'Config.h ⬇');
-  saveButton.tabIndex = clearButton.tabIndex = configButton.tabIndex = -1;
+  const unsent = el('span', 'dash-unsent', '');   // "N unsent changes" (PRD §6.2)
   const valuesNote = el('span', 'dash-values-note', '');
-  valuesRow.append(el('span', 'dash-values-label', 'Values:'), sourceBadge, saveButton, clearButton, configButton, valuesNote);
-  const message = el('div', 'dash-message', '');
+  valuesRow.append(el('span', 'dash-values-label', 'Values:'), sourceBadge, saveButton, clearButton, configButton, unsent, valuesNote);
+  // Footer, while arranging: what the handles do, and Reset.
+  const arrangeHelp = el('div', 'dash-arrange-help');
+  const resetLayout = el('button', 'dash-small-button', 'Reset layout');
+  arrangeHelp.append(
+    el('span', '', 'Drag a card to move it · '),
+    el('b', '', 'corner'), el('span', '', ' = width + height · '),
+    el('b', '', 'side bar'), el('span', '', ' = width only'),
+    resetLayout,
+  );
+  // Footer, right: [All | groups]  [✎ Arrange]
   const tabs = el('div', 'dash-tabs');
-  const grid = el('div', 'dash-grid');
-  panel.append(header, enableRow, valuesRow, message, tabs, grid);
+  const arrangeButton = el('button', 'dash-small-button dash-arrange', '✎ Arrange');
+  let fakeButton = null;
+  if (fakeMode) fakeButton = el('button', 'dash-small-button dash-fake', 'Connect fake robot');
+  foot.append(valuesRow, arrangeHelp, ...(fakeButton ? [fakeButton] : []), tabs, arrangeButton);
+  for (const b of [saveButton, clearButton, configButton, resetLayout, arrangeButton, fakeButton]) if (b) b.tabIndex = -1;
+  panel.append(message, body, foot);
   host.append(panel);
+
+  // Connection panel parts (mounted into PestoLink's connect panel by pageLayout.js).
+  const connEl = el('div', 'dash-conn');
+  const healthLine = el('div', 'dash-conn-health');
+  const stateBadge = el('span', 'dash-state', 'Not connected');
+  const health = el('span', 'dash-health', '');
+  healthLine.append(stateBadge, health);
+  const enableButton = el('button', 'dash-enable');
+  enableButton.tabIndex = -1;   // never keyboard-focused, so space/enter can't "press" it
+  const enableText = el('span', 'dash-enable-text', 'DISABLED');
+  const enableSub = el('small', 'dash-enable-sub', '');
+  enableButton.append(enableText, enableSub);
+  connEl.append(healthLine, enableButton);
 
   let client = null;
   let robotName = '';
   let visible = false;
   let pendingGatt = null;     // { service, name, queue } when connected while hidden
-  let widgets = [];           // { tab, widget }
+  let widgets = [];           // { tab, key, kind, widget }
+  let sections = new Map();   // group -> { el, grid }
   let builtFor = null;        // schema hash the widgets were built from
-  let currentTab = null;
+  let currentTab = ALL_TAB;
   let fake = null;
   let detachNotify = null;
   let saveAction = null;      // ActionModel for SAVE
   let clearAction = null;     // ActionModel for CLEAR_SAVED
-  let armed = null;           // 'save' / 'clear' waiting for a second click
+  let armed = null;           // 'save' / 'clear' / 'config' waiting for a second click
   let armedAt = 0;
+  let arranging = false;
 
   // ---- connection ----
 
@@ -158,7 +185,6 @@ export function createDashboard(host) {
   function newClient(name, write) {
     client?.stop();
     robotName = name;
-    robotLabel.textContent = name;
     client = new DashClient({ write });
     client.onChange(onClientChange);
     const c = client;
@@ -191,13 +217,15 @@ export function createDashboard(host) {
     if (on && pendingGatt && client && client.state === DashState.STALE) startGatt();
   }
 
-  // ---- enable / disable ----
+  fakeButton?.addEventListener('pointerdown', () => (fake ? detach() : startFake()));
+
+  // ---- enable / disable: ONE button; its text and colour are the state ----
 
   enableButton.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();          // keep focus where it was
     if (!client) return;
     if (client.enableWanted) client.setEnabled(false, '');
-    else if (!client.setEnabled(true)) enableReason.textContent = 'Connect to a robot with a live dashboard first.';
+    else client.setEnabled(true);
     updateEnable();
   });
 
@@ -221,20 +249,31 @@ export function createDashboard(host) {
   });
 
   const ENABLE_TEXT = {
-    [EnableState.DISABLED]: '● DISABLED',
-    [EnableState.ENABLING]: '● ENABLING…',
-    [EnableState.ENABLED]: '● ENABLED',
-    [EnableState.DISABLING]: '● DISABLING…',
+    [EnableState.DISABLED]: 'DISABLED',
+    [EnableState.ENABLING]: 'ENABLING…',
+    [EnableState.ENABLED]: 'ENABLED',
+    [EnableState.DISABLING]: 'DISABLING…',
   };
 
   function updateEnable() {
-    if (!client) return;
+    if (!client) {
+      enableButton.dataset.state = 'unavailable';
+      enableText.textContent = 'DISABLED';
+      enableSub.textContent = 'connect a robot with a dashboard';
+      enableButton.disabled = true;
+      return;
+    }
     const s = client.enableState;
-    enableBanner.textContent = ENABLE_TEXT[s];
-    enableRow.dataset.state = s;
-    enableButton.textContent = client.enableWanted ? 'DISABLE' : 'ENABLE';
-    enableButton.disabled = !client.enableWanted && !client.canEnable;
-    enableReason.textContent = client.enableWanted ? '' : client.disableReason;
+    const unavailable = s === EnableState.DISABLED && !client.canEnable;
+    enableButton.dataset.state = unavailable ? 'unavailable' : s;
+    enableText.textContent = ENABLE_TEXT[s];
+    enableButton.disabled = unavailable;
+    if (s === EnableState.ENABLED) enableSub.textContent = 'click or space to disable';
+    else if (s === EnableState.ENABLING) enableSub.textContent = 'waiting for the robot';
+    else if (s === EnableState.DISABLING) enableSub.textContent = 'waiting for the robot';
+    else if (unavailable) enableSub.textContent = 'needs a live dashboard';
+    else if (client.disableReason) enableSub.textContent = `${client.disableReason.replace(/\.$/, '')} · click to enable`;
+    else enableSub.textContent = 'click to enable · space disables';
     const n = client.unsentCount;
     unsent.textContent = n ? `${n} unsent change${n === 1 ? '' : 's'}` : '';
   }
@@ -374,30 +413,40 @@ export function createDashboard(host) {
     updateEnable();
   }
 
-  // Builds tabs and widgets from the schema. Tabs appear in the order their first entry
-  // was registered; entries without a group go to "Other", which is always last.
+  // ---- building the sections and cards ----
+
+  let layoutPrefs = null;   // per-robot card layout { order: {group: [keys]}, size: {key: {w, h}} }
+
+  function savedLayout() {
+    return cleanSaved(layoutPrefs?.all());
+  }
+
+  // Builds one section per group (registration order; "Other" last) and a card per entry.
+  // Entries sharing a graph name become one graph card.
   function build(c) {
     for (const w of widgets) w.widget.destroy?.();
     widgets = [];
-    grid.textContent = '';
+    sections = new Map();
+    body.textContent = '';
     tabs.textContent = '';
     builtFor = c.hello.schemaHash;
+    layoutPrefs = prefsFor(robotName, 'layout');
 
-    const tabNames = [];
-    const graphs = new Map(); // graph key -> { tab, title, members }
+    const groups = [];
+    const graphs = new Map(); // tab + title -> { tab, title, members }
     c.entries.forEach((entry, id) => {
       const tab = entry.group || OTHER_TAB;
-      if (!tabNames.includes(tab)) tabNames.push(tab);
+      if (!groups.includes(tab)) groups.push(tab);
       if (entry.kind === Kind.GRAPH) {
         // No graph name = the entry's own name, so other entries can join it with
         // .graph("<that name>") (e.g. Ramp joins Sine).
         const title = entry.graph || entry.name;
-        const key = `${tab}\u0000${title}`;
-        if (!graphs.has(key)) {
-          graphs.set(key, { tab, title, members: [] });
-          widgets.push({ tab, graphKey: key });   // placeholder keeps registration order
+        const gk = `${tab}\u0000${title}`;
+        if (!graphs.has(gk)) {
+          graphs.set(gk, { tab, title, members: [] });
+          widgets.push({ tab, graphKey: gk, kind: Kind.GRAPH, key: cardKey(Kind.GRAPH, title) });
         }
-        graphs.get(key).members.push({ id, entry });
+        graphs.get(gk).members.push({ id, entry });
         return;
       }
       let widget;
@@ -407,43 +456,180 @@ export function createDashboard(host) {
       else if (entry.kind === Kind.CHOICE) widget = createChoice(id, entry, c.controls.get(id));
       else if (entry.kind === Kind.TOGGLE) widget = createToggle(id, entry, c.controls.get(id));
       else widget = createTuneNumber(id, entry, c.controls.get(id));
-      widgets.push({ tab, widget });
+      widgets.push({ tab, widget, kind: entry.kind, key: cardKey(entry.kind, entry.name) });
     });
     for (const w of widgets) {
       if (w.graphKey) {
         const g = graphs.get(w.graphKey);
         w.widget = createGraph(g.title, g.members, prefsFor(robotName, `graph:${g.title}`));
       }
+      w.widget.el.dataset.key = w.key;
+      addHandles(w);
     }
-    if (tabNames.includes(OTHER_TAB)) tabNames.push(tabNames.splice(tabNames.indexOf(OTHER_TAB), 1)[0]);
+    if (groups.includes(OTHER_TAB)) groups.push(groups.splice(groups.indexOf(OTHER_TAB), 1)[0]);
+
+    for (const g of groups) {
+      const sec = el('section', 'dash-section');
+      sec.dataset.group = g;
+      const grid = el('div', 'dash-grid');
+      sec.append(el('div', 'dash-section-title', g), grid);
+      body.append(sec);
+      sections.set(g, { el: sec, grid });
+    }
+    placeCards();
 
     const prefs = prefsFor(robotName, 'panel');
+    const tabNames = groups.length > 1 ? [ALL_TAB, ...groups] : groups;
     currentTab = tabNames.includes(prefs.get('tab')) ? prefs.get('tab') : tabNames[0];
     for (const name of tabNames) {
       const t = el('button', 'dash-tab', name);
-      t.addEventListener('pointerdown', () => {
+      t.tabIndex = -1;
+      t.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
         currentTab = name;
         prefs.set('tab', name);
         showTab();
       });
       tabs.append(t);
     }
-    for (const w of widgets) grid.append(w.widget.el);
     showTab();
+  }
+
+  // Puts every card in its section, in the saved order and size.
+  function placeCards() {
+    const saved = savedLayout();
+    for (const [g, s] of sections) {
+      const mine = widgets.filter((w) => w.tab === g);
+      const order = orderSection(g, mine.map((w) => w.key), saved);
+      for (const key of order) {
+        const w = mine.find((x) => x.key === key);
+        applySize(w, sizeOf(w.kind, w.key, saved));
+        s.grid.append(w.widget.el);
+      }
+    }
+  }
+
+  function applySize(w, { w: cols, h: rows }) {
+    w.size = { w: cols, h: rows };
+    w.widget.el.style.gridColumn = `span ${Math.min(cols, COLUMNS)}`;
+    w.widget.el.style.gridRow = `span ${rows}`;
+    w.widget.el.dataset.rows = String(rows);
   }
 
   function showTab() {
     for (const t of tabs.children) t.classList.toggle('active', t.textContent === currentTab);
-    for (const w of widgets) w.widget.el.style.display = w.tab === currentTab ? '' : 'none';
+    for (const [g, s] of sections) s.el.style.display = currentTab === ALL_TAB || currentTab === g ? '' : 'none';
+    // Section titles only help when more than one section is showing.
+    body.classList.toggle('single', currentTab !== ALL_TAB || sections.size < 2);
     tabs.style.display = tabs.children.length > 1 ? '' : 'none';
   }
+
+  // ---- arrange mode: drag to move, handles to resize (PRD W7) ----
+
+  function addHandles(w) {
+    const rule = sizeRule(w.kind);
+    const handle = el('div', `dash-resize ${rule.resize === 'both' ? 'both' : 'width'}`);
+    handle.title = rule.resize === 'both' ? 'Drag to change width and height' : 'Drag to change width';
+    w.widget.el.append(handle);
+    handle.addEventListener('pointerdown', (ev) => startResize(ev, w, handle));
+    w.widget.el.addEventListener('pointerdown', (ev) => {
+      if (!arranging || ev.target === handle) return;
+      startMove(ev, w);
+    });
+  }
+
+  function saveLayout() {
+    const out = savedLayout();
+    for (const [g, s] of sections) out.order[g] = [...s.grid.children].map((e) => e.dataset.key);
+    for (const w of widgets) {
+      const r = sizeRule(w.kind);
+      if (w.size.w !== r.w || w.size.h !== r.h) out.size[w.key] = w.size;
+      else delete out.size[w.key];
+    }
+    layoutPrefs.replace(out);
+  }
+
+  function startMove(ev, w) {
+    ev.preventDefault();
+    const card = w.widget.el;
+    const grid = card.parentElement;
+    card.setPointerCapture(ev.pointerId);
+    card.classList.add('dragging');
+    const move = (e) => {
+      const under = document.elementsFromPoint(e.clientX, e.clientY)
+        .find((x) => x !== card && x.classList?.contains('dash-card') && x.parentElement === grid);
+      if (!under) return;
+      const r = under.getBoundingClientRect();
+      const after = e.clientX > r.left + r.width / 2;
+      const ref = after ? under.nextSibling : under;
+      if (ref !== card && ref !== card.nextSibling) grid.insertBefore(card, ref);
+    };
+    const up = () => {
+      card.classList.remove('dragging');
+      card.removeEventListener('pointermove', move);
+      card.removeEventListener('pointerup', up);
+      card.removeEventListener('pointercancel', up);
+      saveLayout();
+    };
+    card.addEventListener('pointermove', move);
+    card.addEventListener('pointerup', up);
+    card.addEventListener('pointercancel', up);
+  }
+
+  function startResize(ev, w, handle) {
+    if (!arranging) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const card = w.widget.el;
+    const grid = card.parentElement;
+    const start = card.getBoundingClientRect();
+    const x0 = ev.clientX, y0 = ev.clientY;
+    const colPx = (grid.clientWidth - GAP_PX * (COLUMNS - 1)) / COLUMNS;
+    const rule = sizeRule(w.kind);
+    handle.setPointerCapture(ev.pointerId);
+    card.classList.add('resizing');
+    const move = (e) => {
+      const cols = cellsFor(start.width + e.clientX - x0, colPx, GAP_PX);
+      const rows = rule.resize === 'both' ? cellsFor(start.height + e.clientY - y0, ROW_PX, GAP_PX) : 1;
+      const next = clampSize(w.kind, cols, rows);
+      if (next.w !== w.size.w || next.h !== w.size.h) applySize(w, next);
+    };
+    const up = () => {
+      card.classList.remove('resizing');
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      saveLayout();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  }
+
+  arrangeButton.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    arranging = !arranging;
+    panel.classList.toggle('arranging', arranging);
+    arrangeButton.textContent = arranging ? '✓ Done' : '✎ Arrange';
+    arrangeButton.classList.toggle('on', arranging);
+  });
+
+  resetLayout.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    layoutPrefs?.replace({});
+    placeCards();
+  });
 
   // ---- render loop ----
 
   let lastHealth = 0;
   function frame(now) {
     requestAnimationFrame(frame);
-    if (!visible || !client) return;
+    if (!visible) return;
+    if (!client) {
+      updateEnable();
+      return;
+    }
     client.tick();
     const live = client.isLive;
 
@@ -454,7 +640,7 @@ export function createDashboard(host) {
     panel.classList.toggle('not-live', !live);
     updateEnable();
     updateValues(live);
-    for (const w of widgets) if (w.tab === currentTab) w.widget.update(client, live);
+    for (const w of widgets) if (currentTab === ALL_TAB || w.tab === currentTab) w.widget.update(client, live);
   }
   requestAnimationFrame(frame);
 
@@ -465,13 +651,13 @@ export function createDashboard(host) {
     else if (s === DashState.STALE) setBadge('Stale', 'muted');
     else setBadge('Problem', 'bad');
     const l = client.link;
-    const parts = [`${l.msgsPerSec} msg/s`];
-    if (l.payload) parts.push(`${l.payload} B packets`);
-    parts.push(`${l.gaps} lost`);
-    if (l.dropped) parts.push(`${l.dropped} dropped by robot`);
-    if (l.updateRate !== null) parts.push(`robot loop ${l.updateRate}/s`);
-    if (l.rttMs !== null) parts.push(`${Math.round(l.rttMs)} ms round trip`);
+    const parts = [`${l.msgsPerSec} msg/s`, `${l.gaps} lost`];
+    if (l.dropped) parts.push(`${l.dropped} dropped`);
+    if (l.updateRate !== null) parts.push(`loop ${l.updateRate}/s`);
+    if (l.rttMs !== null) parts.push(`${Math.round(l.rttMs)} ms`);
     health.textContent = parts.join(' · ');
+    health.title = `Dashboard messages per second · messages lost on the way${l.payload ? ` · ${l.payload}-byte packets` : ''}` +
+      ' · how often the robot runs Dash.update() · round trip time';
     if (s === DashState.READY && !live && Number.isFinite(l.lastAt)) {
       showMessage(`No data from the robot for ${((performance.now() - l.lastAt) / 1000).toFixed(0)} s.`);
     } else if (s === DashState.READY) {
@@ -480,5 +666,10 @@ export function createDashboard(host) {
   }
 
   showMessage('');
-  return { attachGatt, detach, setVisible, get fakeMode() { return fakeMode; } };
+  updateEnable();
+  return {
+    attachGatt, detach, setVisible,
+    get fakeMode() { return fakeMode; },
+    connEl,   // health line + Enable button, for PestoLink's connect panel
+  };
 }

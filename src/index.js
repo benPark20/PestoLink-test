@@ -1,6 +1,7 @@
 import { getBleMode, BLE_WARNINGS, getNativeBleClient } from './ble.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { createDashboard } from './dashboard/dashboard.js';
+import { createPageLayout } from './dashboard/pageLayout.js';
 import { BleWriteQueue } from './dashboard/bleWriteQueue.js';
 
 ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
@@ -44,6 +45,7 @@ if (localStorage.getItem(toggleMobile.id) === null) {
 
 document.addEventListener('DOMContentLoaded', function () {
     dashboard = createDashboard(document.getElementById('dashboard-host'));
+    createPageLayout({ connEl: dashboard.connEl });   // dashboard on (desktop): one-screen layout
     gamepadAgent = createGamepadAgent();
     bleAgent = createBleAgent(() => gamepadAgent.getSelectedGamepad());
     keyboardAgent = createKeyboardAgent();
@@ -645,7 +647,9 @@ function createBleAgent(getGamepad) {
         if (controlCharacter === 1) {
             const lines = terminalLog.innerHTML.split('<br>').filter(line => line !== '');
             lines.push(asciiString);
-            while (lines.length > 7) lines.shift();
+            // 7 lines as always; the dashboard layout's taller terminal keeps more and scrolls.
+            const keep = document.body.classList.contains('dash-layout') ? 200 : 7;
+            while (lines.length > keep) lines.shift();
             terminalLog.innerHTML = lines.join('<br>');
         }
 

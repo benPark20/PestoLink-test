@@ -36,12 +36,12 @@ function card(title, extraClass = '') {
   return { root, head };
 }
 
-// ---- Readout: a big number ----------------------------------------------------
+// ---- Readout: name on the left, the number on the right (bigger when the card is taller) --
 
 export function createReadout(id, entry) {
   const { root } = card(entry.name, 'dash-readout');
-  const value = el('div', 'dash-readout-value', '—');
-  const units = el('span', 'dash-units', entry.units ? ` ${entry.units}` : '');
+  const value = el('span', 'dash-readout-value', '—');
+  const units = el('span', 'dash-units', entry.units || '');
   const line = el('div', 'dash-readout-line');
   line.append(value, units);
   root.append(line);
@@ -53,12 +53,12 @@ export function createReadout(id, entry) {
   };
 }
 
-// ---- Indicator: green / red light ---------------------------------------------
+// ---- Indicator: green / red light, then the name -------------------------------
 
 export function createIndicator(id, entry) {
-  const { root } = card(entry.name, 'dash-indicator');
-  const light = el('div', 'dash-light');
-  root.append(light);
+  const { root, head } = card(entry.name, 'dash-indicator');
+  const light = el('span', 'dash-light');
+  root.insertBefore(light, head);
   return {
     el: root,
     update(client, live) {
@@ -92,6 +92,8 @@ function inputText(entry, v) {
 
 // Shared parts of every tunable card: title with the "changed from code" dot + ↺,
 // the confirm button, and the note line under the control.
+// One line: [name ● ↺ / note under it] [control] [confirm]. `row` is the root, so the
+// widget adds its control with shell.row.append(control, shell.confirm).
 function tunableShell(entry, model) {
   const { root, head } = card(entry.name, 'dash-tunable');
   const codeMark = el('span', 'dash-code-mark');
@@ -99,12 +101,16 @@ function tunableShell(entry, model) {
   const reset = el('button', 'dash-reset', '↺');
   reset.tabIndex = -1;
   codeMark.append(dot, reset);
-  head.append(codeMark);
-  const row = el('div', 'dash-tune-row');
+  const name = el('span', 'dash-tune-name', entry.name);
+  head.textContent = '';
+  head.append(name, codeMark);
+  const label = el('div', 'dash-tune-label');
+  const note = el('div', 'dash-tune-note', '');
+  root.insertBefore(label, head);
+  label.append(head, note);
+  const row = root;
   const confirm = el('button', 'dash-confirm', '✓');
   confirm.tabIndex = -1;
-  const note = el('div', 'dash-tune-note', '');
-  root.append(row, note);
 
   confirm.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();    // keep the cursor in the input
@@ -134,6 +140,8 @@ function tunableShell(entry, model) {
     else if (!model.draftValid) text = entry.valueType === ValueType.I32 ? 'not a whole number' : 'not a number';
     else if ([TuneState.CLAMPED, TuneState.REJECTED, TuneState.NO_REPLY].includes(model.state)) text = model.message;
     note.textContent = text;
+    note.title = text;
+    root.classList.toggle('has-note', text !== '');
   }
 
   return { root, row, confirm, draw };
@@ -227,14 +235,14 @@ const BUTTON_ICON = {
 };
 
 export function createButton(id, entry, model) {
-  const { root } = card(entry.name, 'dash-button-card');
-  const row = el('div', 'dash-tune-row');
+  // The card is the button (no title line): name in the middle, ✓/✕/🔒 at the right.
+  const { root, head } = card(entry.name, 'dash-button-card');
+  head.remove();
   const b = el('button', 'dash-button', entry.name);
   b.tabIndex = -1;
   const status = el('span', 'dash-button-status', '');
-  const note = el('div', 'dash-tune-note', '');
-  row.append(b, status);
-  root.append(row, note);
+  b.append(status);
+  root.append(b);
   b.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
     model.press();
@@ -245,7 +253,7 @@ export function createButton(id, entry, model) {
       root.dataset.state = model.locked ? 'locked' : model.state;
       status.textContent = model.locked ? '🔒' : BUTTON_ICON[model.state];
       b.disabled = !live || model.locked || model.state === ButtonState.PRESSING;
-      note.textContent = model.locked ? 'disable robot to press' : model.message;
+      b.title = model.locked ? 'Disable the robot to press this' : model.message;
     },
   };
 }
@@ -255,6 +263,16 @@ export function createButton(id, entry, model) {
 export function createGraph(title, members, prefs) {
   // members: [{ id, entry }]
   const { root, head } = card(title, 'dash-graph');
+  head.textContent = '';
+  const legend = el('span', 'dash-legend');
+  members.forEach((m, i) => {
+    const item = el('span', 'dash-legend-item');
+    const sw = el('i', 'dash-legend-swatch');
+    sw.style.background = SERIES_COLORS[i % SERIES_COLORS.length];
+    item.append(sw, el('span', '', m.entry.name + (m.entry.units ? ` (${m.entry.units})` : '')));
+    legend.append(item);
+  });
+  head.append(legend);
   const controls = el('div', 'dash-graph-controls');
   const pause = el('button', 'dash-small-button', 'Pause');
   const windowSel = el('select', 'dash-small-select');
@@ -281,16 +299,15 @@ export function createGraph(title, members, prefs) {
   // White text like the rest of the page; faint white grid lines on the grey card.
   const axisStroke = '#fff';
   const grid = { stroke: 'rgba(255,255,255,0.18)', width: 1 };
-  const units = [...new Set(members.map((m) => m.entry.units).filter(Boolean))].join(', ');
   const opts = {
     width: 400,
-    height: 180,
-    legend: { show: true, live: false },
+    height: 120,
+    legend: { show: false },
     cursor: { drag: { x: false, y: false } },
     scales: { x: { time: false }, y: { auto: true } },
     axes: [
-      { stroke: axisStroke, grid, ticks: grid, values: (u, v) => v.map((x) => `${(+x).toFixed(0)}s`) },
-      { stroke: axisStroke, grid, ticks: grid, label: units || undefined, size: 55 },
+      { stroke: axisStroke, grid, ticks: grid, size: 28, font: '12px sans-serif', values: (u, v) => v.map((x) => `${(+x).toFixed(0)}s`) },
+      { stroke: axisStroke, grid, ticks: grid, size: 48, font: '12px sans-serif' },
     ],
     series: [
       {},
@@ -306,10 +323,11 @@ export function createGraph(title, members, prefs) {
   };
   const plot = new uPlot(opts, [[], ...members.map(() => [])], plotHost);
 
-  // Keep the plot the width of its card.
+  // The plot fills whatever space the card has (cards are resizable).
   const ro = new ResizeObserver(() => {
-    const w = Math.max(200, plotHost.clientWidth);
-    if (w !== plot.width) plot.setSize({ width: w, height: 180 });
+    const w = Math.max(120, Math.floor(plotHost.clientWidth));
+    const h = Math.max(60, Math.floor(plotHost.clientHeight));
+    if (w !== plot.width || h !== plot.height) plot.setSize({ width: w, height: h });
   });
   ro.observe(plotHost);
 
