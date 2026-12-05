@@ -1,0 +1,134 @@
+/* PestoLink Dashboard panel (desktop only). Sizes use vw like the rest of the site. */
+
+body.dashboard-visible {
+    height: auto;
+    min-height: 100vh;
+    justify-content: flex-start;
+    padding: 1vw 0 2vw;
+}
+
+.dash-panel {
+    display: none;
+    flex-direction: column;
+    gap: 0.8vw;
+    width: 84vw;
+    margin: 1vw;
+    padding: 1.2vw 1.5vw;
+    background: var(--bg-settings);
+    border-radius: 2vw;
+    font-size: 1.2vw;
+}
+body.dashboard-visible .dash-panel { display: flex; }
+body.mobile-mode .dash-panel { display: none !important; }
+
+.dash-header {
+    display: flex;
+    align-items: center;
+    gap: 1vw;
+    flex-wrap: wrap;
+}
+.dash-state {
+    padding: 0.2vw 0.8vw;
+    border-radius: 1vw;
+    background: #666;
+}
+.dash-state[data-kind="ok"]    { background: #4dae50; }
+.dash-state[data-kind="warn"]  { background: #c58a1a; }
+.dash-state[data-kind="bad"]   { background: #eb5b5b; }
+.dash-state[data-kind="muted"] { background: #666; }
+.dash-robot { font-size: 1.4vw; }
+.dash-health {
+    margin-left: auto;
+    font-weight: normal;
+    opacity: 0.85;
+}
+.dash-message {
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: 0.8vw;
+    padding: 0.5vw 0.8vw;
+    font-weight: normal;
+}
+
+.dash-tabs { display: flex; gap: 0.5vw; flex-wrap: wrap; }
+.dash-tab {
+    padding: 0.3vw 1vw;
+    border-radius: 0.8vw;
+    background: var(--bg-button);
+    cursor: pointer;
+    font-size: 1.2vw;
+}
+.dash-tab:hover { background: var(--bg-button-hover); }
+.dash-tab.active { background: #4dae50; }
+
+.dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16vw, 1fr));
+    gap: 0.8vw;
+}
+.dash-card {
+    background: rgba(0, 0, 0, 0.22);
+    border-radius: 1vw;
+    padding: 0.7vw 0.9vw;
+    min-width: 0;
+    transition: opacity 0.2s;
+}
+.dash-card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5vw;
+    font-size: 1.1vw;
+    opacity: 0.9;
+    margin-bottom: 0.3vw;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.dash-graph { grid-column: span 2; }
+
+.dash-readout-line { display: flex; align-items: baseline; }
+.dash-readout-value { font-size: 2.4vw; font-variant-numeric: tabular-nums; }
+.dash-units { font-size: 1.2vw; opacity: 0.8; margin-left: 0.3vw; }
+.dash-muted { font-size: 0.95vw; font-weight: normal; opacity: 0.7; }
+
+.dash-light {
+    width: 2.6vw;
+    height: 2.6vw;
+    border-radius: 50%;
+    background: #777;
+    box-shadow: inset 0 0 0.4vw rgba(0, 0, 0, 0.5);
+}
+.dash-light.on  { background: #4caf50; box-shadow: 0 0 0.8vw #4caf50; }
+.dash-light.off { background: #e53935; box-shadow: 0 0 0.6vw #e53935; }
+
+.dash-graph-controls { display: flex; gap: 0.4vw; }
+.dash-small-button, .dash-small-select {
+    background: var(--bg-button);
+    border-radius: 0.6vw;
+    padding: 0.15vw 0.6vw;
+    font-size: 0.95vw;
+    cursor: pointer;
+}
+.dash-small-button:hover { background: var(--bg-button-hover); }
+.dash-small-select option { color: black; }
+.dash-button {
+    background: var(--bg-button);
+    border-radius: 0.8vw;
+    padding: 0.4vw 1vw;
+    font-size: 1.1vw;
+}
+.dash-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* uPlot legend/labels on the dark card */
+.dash-plot .u-legend { color: #eee; font-size: 0.95vw; font-weight: normal; }
+.dash-plot .u-legend .u-marker { border-radius: 50%; }
+
+/* Stale / no data: grey everything and say so (PRD W8). */
+.dash-panel.not-live .dash-grid { opacity: 0.45; filter: grayscale(1); }
+.dash-panel.not-live .dash-card-title::after {
+    content: 'stale';
+    font-size: 0.85vw;
+    padding: 0 0.4vw;
+    border-radius: 0.4vw;
+    background: #555;
+}

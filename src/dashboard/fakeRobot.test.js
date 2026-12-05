@@ -8,42 +8,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeRobot } from './fakeRobot.js';
+import { Sim } from './testing/sim.js';
 import {
   MsgOut, MsgIn, Kind, ValueType, Status, ValuesSource, ROBOT_ENTRY_ID, Limits,
   decodeOut, decodeSchemaBody, encodeIn, schemaHash,
 } from './protocol.js';
-
-// ---- Simulated clock + event queue ------------------------------------------
-
-class Sim {
-  constructor() {
-    this.t = 0;
-    this.events = [];
-    this.order = 0;
-    this.now = () => this.t;
-    this.schedule = (fn, ms) => this.events.push({ at: this.t + Math.max(0, ms), fn, order: this.order++ });
-  }
-  // Runs robot ticks every `tickMs` and fires due events, up to `ms` from now.
-  async advance(ms, robot, tickMs = 10) {
-    const end = this.t + ms;
-    while (this.t < end) {
-      this.t = Math.min(end, this.t + tickMs);
-      this._fireDue();
-      robot.tick();
-      this._fireDue();
-      await Promise.resolve(); // let resolved write promises run their .then()
-    }
-  }
-  _fireDue() {
-    for (;;) {
-      const due = this.events.filter((e) => e.at <= this.t).sort((a, b) => a.at - b.at || a.order - b.order);
-      if (!due.length) return;
-      const e = due[0];
-      this.events.splice(this.events.indexOf(e), 1);
-      e.fn();
-    }
-  }
-}
 
 // ---- A minimal website-side client ----------------------------------------------
 

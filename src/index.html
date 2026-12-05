@@ -9,6 +9,7 @@
 
     <title>PestoLink-Online</title>
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./dashboard/dashboard.css">
     <script>var _t=localStorage.getItem('color-theme')||'system';if(_t==='system')_t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',_t);</script>
 </head>
 
@@ -16,6 +17,7 @@
     <script>
         if(localStorage.getItem('toggle-mobile-layout')==='true')document.body.classList.add('mobile-mode');
         if(localStorage.getItem('toggle-terminal')==='true')document.body.classList.add('terminal-visible');
+        if(localStorage.getItem('toggle-dashboard')==='true'||location.search.includes('fakerobot'))document.body.classList.add('dashboard-visible');
     </script>
 
     <div id="ble-warning-banner">
@@ -104,6 +106,13 @@
             </div>
             <hr class="modal-divider">
             <div class="modal-setting">
+                <div class="settings-label">Dashboard (desktop)</div>
+                <div class="settings-toggle">
+                    <div id="toggle-dashboard" class="toggle-round"><div class="toggle-nub"></div></div>
+                </div>
+            </div>
+            <hr class="modal-divider">
+            <div class="modal-setting">
                 <div class="settings-label">Zero on focus loss</div>
                 <div class="settings-toggle">
                     <div id="toggle-focus-zero" class="toggle-round"><div class="toggle-nub"></div></div>
@@ -124,6 +133,8 @@
             <span id="app-version"></span>
         </div>
     </div>
+
+    <div id="dashboard-host"></div>
 
     <div id="hack-spacer"></div>
     <script type="module" src="./index.js"></script>

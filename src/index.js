@@ -1,5 +1,7 @@
 import { getBleMode, BLE_WARNINGS, getNativeBleClient } from './ble.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { createDashboard } from './dashboard/dashboard.js';
+import { BleWriteQueue } from './dashboard/bleWriteQueue.js';
 
 ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
 
@@ -9,6 +11,7 @@ let bleAgent;
 let keyboardAgent;
 let cardPanels;
 let gamepadAgent;
+let dashboard;
 
 let keyboardWASDEnabled = false;
 let focusZeroEnabled = false;
@@ -18,6 +21,7 @@ let toggleMobile = document.getElementById('toggle-mobile-layout');
 let toggleKeyboardWASD = document.getElementById('toggle-keyboard-style');
 let toggleTerminal = document.getElementById('toggle-terminal');
 let toggleFocusZero = document.getElementById('toggle-focus-zero');
+let toggleDashboard = document.getElementById('toggle-dashboard');
 
 
 
@@ -39,6 +43,7 @@ if (localStorage.getItem(toggleMobile.id) === null) {
 
 
 document.addEventListener('DOMContentLoaded', function () {
+    dashboard = createDashboard(document.getElementById('dashboard-host'));
     gamepadAgent = createGamepadAgent();
     bleAgent = createBleAgent(() => gamepadAgent.getSelectedGamepad());
     keyboardAgent = createKeyboardAgent();
@@ -59,12 +64,15 @@ document.addEventListener('DOMContentLoaded', function () {
     updateSlider(toggleKeyboardWASD, false);
     updateTerminalSlider(toggleTerminal, false);
     updateSlider(toggleFocusZero, false);
+    if (dashboard.fakeMode) localStorage.setItem(toggleDashboard.id, 'true');
+    updateDashboardSlider(toggleDashboard, false);
     // pointerdown fires exactly once for both mouse and touch (no double-fire),
     // and works correctly in Electron, Chrome, and Capacitor.
     toggleMobile.addEventListener('pointerdown', updateMobileSlider.bind(null, toggleMobile, true));
     toggleKeyboardWASD.addEventListener('pointerdown', updateSlider.bind(null, toggleKeyboardWASD, true));
     toggleTerminal.addEventListener('pointerdown', updateTerminalSlider.bind(null, toggleTerminal, true));
     toggleFocusZero.addEventListener('pointerdown', updateSlider.bind(null, toggleFocusZero, true));
+    toggleDashboard.addEventListener('pointerdown', updateDashboardSlider.bind(null, toggleDashboard, true));
 
     document.getElementById('app-version').textContent = 'build ' + (import.meta.env.VITE_BUILD_NUMBER ?? 'dev');
     setupSettings();
@@ -88,6 +96,14 @@ function updateMobileSlider(sliderElement, toggleState) {
 function updateTerminalSlider(sliderElement, toggleState) {
     updateSlider(sliderElement, toggleState);
     document.body.classList.toggle('terminal-visible', localStorage.getItem(toggleTerminal.id) === 'true');
+}
+
+// Dashboard panel (PestoLink Dash): shown below the controls on desktop.
+function updateDashboardSlider(sliderElement, toggleState) {
+    updateSlider(sliderElement, toggleState);
+    const on = localStorage.getItem(toggleDashboard.id) === 'true';
+    document.body.classList.toggle('dashboard-visible', on);
+    dashboard?.setVisible(on);
 }
 
 function updateSlider(sliderElement, toggleState) {
@@ -306,6 +322,9 @@ function createBleAgent(getGamepad) {
     // Web Bluetooth / Electron state
     let device = null;
     let characteristic_gamepad;
+    // All Web Bluetooth writes (gamepad + dashboard) take turns through this queue,
+    // because Chrome allows only one GATT operation at a time.
+    let writeQueue = null;
 
     // Capacitor native BLE state
     let nativeDeviceId = null;
@@ -556,6 +575,8 @@ function createBleAgent(getGamepad) {
         const service = await server.getPrimaryService(SERVICE_UUID_PESTOBLE);
 
         characteristic_gamepad = await service.getCharacteristic(CHARACTERISTIC_UUID_GAMEPAD);
+        writeQueue?.close();
+        writeQueue = new BleWriteQueue();
 
         try {
             const ct = await service.getCharacteristic(CHARACTERISTIC_UUID_TELEMETRY);
@@ -574,6 +595,9 @@ function createBleAgent(getGamepad) {
         isConnectedBLE = true;
         buttonBLE.innerHTML = '❌';
         displayBleStatus(`Connected to <br>${device.name}`, BLE_GREEN);
+
+        // Dashboard: only robots with the new library have the Dash channels.
+        dashboard.attachGatt(service, device.name, writeQueue);
     }
 
     // Unified data handlers — accept a DataView directly (works for both paths).
@@ -648,6 +672,9 @@ function createBleAgent(getGamepad) {
                 await nativeBleClient.disconnect(nativeDeviceId);
             } else {
                 device.removeEventListener('gattserverdisconnected', robotDisconnect);
+                dashboard.detach();
+                writeQueue?.close();
+                writeQueue = null;
                 await device.gatt.disconnect();
             }
             displayBleStatus(...BLE_STATUS.NOT_CONNECTED);
@@ -663,6 +690,9 @@ function createBleAgent(getGamepad) {
 
     function robotDisconnect() {
         if (userDisconnecting) return;
+        dashboard.detach();
+        writeQueue?.close();
+        writeQueue = null;
         batteryWatchdogStop();
         displayBleStatus(...BLE_STATUS.NOT_CONNECTED);
         isConnectedBLE = false;
@@ -679,8 +709,10 @@ function createBleAgent(getGamepad) {
                     CHARACTERISTIC_UUID_GAMEPAD,
                     new DataView(byteArray.buffer)
                 );
-            } else {
-                await characteristic_gamepad.writeValueWithoutResponse(new Uint8Array(byteArray));
+            } else if (writeQueue) {
+                // Newest packet wins if the previous one is still being written.
+                const bytes = new Uint8Array(byteArray);
+                await writeQueue.gamepad(() => characteristic_gamepad.writeValueWithoutResponse(bytes));
             }
         } catch (error) {
             console.error('Error:', error);
