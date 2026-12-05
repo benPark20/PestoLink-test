@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PestoLink Dash probe</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #111; color: #ddd; }
+  button { font: inherit; padding: 6px 12px; margin-right: 6px; }
+  .pass { color: #4caf50; } .fail { color: #f44336; }
+  table { border-collapse: collapse; margin-top: 8px; }
+  td, th { border: 1px solid #333; padding: 3px 8px; text-align: left; }
+  pre { background: #1b1b1b; padding: 8px; max-height: 200px; overflow: auto; }
+  #state { font-weight: bold; }
+</style>
+</head>
+<body>
+<h2>PestoLink Dash probe <small>(dev tool, not the real dashboard)</small></h2>
+<p>
+  <button id="connect">Connect robot</button>
+  <button id="fake">Use fake robot</button>
+  <button id="schema" disabled>Request schema again</button>
+  <button id="values" disabled>Request values</button>
+  <button id="disconnect" disabled>Disconnect</button>
+  <span id="state">Not connected</span>
+</p>
+<div id="checks"></div>
+<div id="link"></div>
+<table id="entries"></table>
+<h3>Errors</h3><pre id="errors">none</pre>
+<script type="module">
+import { Probe } from './probeCore.js';
+import { UUID } from '../protocol.js';
+import { FakeRobot } from '../fakeRobot.js';
+
+const $ = (id) => document.getElementById(id);
+let probe = null, device = null, fake = null, timer = null, label = '';
+
+function setConnected(on, text) {
+  $('state').textContent = text;
+  for (const id of ['schema', 'values', 'disconnect']) $(id).disabled = !on;
+  $('connect').disabled = $('fake').disabled = on;
+}
+
+function render() {
+  if (!probe) return;
+  const r = probe.report();
+  $('checks').innerHTML = '<b>Checks:</b> ' + Object.entries(r.checks)
+    .map(([k, ok]) => `<span class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${k}</span>`).join(' &nbsp; ');
+  const h = r.hello;
+  $('link').innerHTML = `<p>${h ? `HELLO v${h.version}, ${h.entryCount} entries, payload ${h.maxPayload} B, hash ${h.schemaHash.toString(16)}` : 'no HELLO yet'}
+    · ${r.link.msgsPerSec} msg/s · ${r.link.avgBytesPerSec} B/s avg · largest ${r.link.maxMsgLen} B · seq gaps ${r.link.seqGaps}
+    · STATUS: ${r.status ? `update() ${r.status.updateRate}/s, dropped ${r.status.dropped}, enabled ${r.status.enabled}` : '—'}</p>`;
+  $('entries').innerHTML = '<tr><th>id</th><th>name</th><th>kind</th><th>tab</th><th>value</th><th>units</th><th>rate</th><th>measured</th><th>updates</th><th>extra</th></tr>' +
+    r.entries.map((e) => `<tr><td>${e.id}</td><td>${e.name ?? '?'}</td><td>${e.kind ?? ''}</td><td>${e.group || 'Other'}</td>
+      <td>${typeof e.value === 'number' ? +e.value.toFixed(3) : e.value ?? ''}</td><td>${e.units ?? ''}</td><td>${e.rateHz || ''}</td>
+      <td>${e.measuredHz ?? ''}</td><td>${e.updates}</td>
+      <td>${[e.graph && `graph=${e.graph}`, e.varName && `var=${e.varName}`, e.options?.length && `options=${e.options.join('/')}`,
+             (e.kind?.startsWith('TUNE') || e.kind === 'CHOICE') && `range ${e.min}–${e.max} step ${+(+e.step).toFixed(4)} default ${+(+e.default).toFixed(4)}`]
+             .filter(Boolean).join(' · ')}</td></tr>`).join('');
+  $('errors').textContent = r.errors.length ? r.errors.join('\n') : 'none';
+  // Dev-server only: lets the assistant on the homelab read the results.
+  fetch('/__probe-report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: label, ...r }) }).catch(() => {});
+}
+
+async function start(write, text) {
+  probe = new Probe(write);
+  setConnected(true, text);
+  clearInterval(timer);
+  timer = setInterval(render, 1000);
+  await probe.requestSchema();
+}
+
+$('connect').onclick = async () => {
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [UUID.SERVICE] }] });
+    device.addEventListener('gattserverdisconnected', () => { setConnected(false, 'Disconnected'); render(); });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(UUID.SERVICE);
+    let out, inp;
+    try {
+      out = await service.getCharacteristic(UUID.DASH_OUT);
+      inp = await service.getCharacteristic(UUID.DASH_IN);
+    } catch {
+      setConnected(false, 'This robot has no Dash channels (old PestoLink library)');
+      return;
+    }
+    out.addEventListener('characteristicvaluechanged', (ev) =>
+      probe?.onNotify(new Uint8Array(ev.target.value.buffer, ev.target.value.byteOffset, ev.target.value.byteLength).slice()));
+    await out.startNotifications();
+    label = `robot:${device.name}`;
+    await start((bytes, { withResponse }) => (withResponse ? inp.writeValueWithResponse(bytes) : inp.writeValueWithoutResponse(bytes)),
+      `Connected to ${device.name}`);
+  } catch (e) {
+    setConnected(false, `Error: ${e.message}`);
+  }
+};
+
+$('fake').onclick = async () => {
+  fake = new FakeRobot();
+  fake.onNotify = (b) => probe?.onNotify(b);
+  fake.connect();
+  fake.start();
+  label = 'fake';
+  await start((b, o) => fake.write(b, o), 'Connected to fake robot');
+};
+
+$('schema').onclick = () => probe.requestSchema();
+$('values').onclick = () => probe.requestValues();
+$('disconnect').onclick = () => {
+  if (device?.gatt.connected) device.gatt.disconnect();
+  if (fake) { fake.stop(); fake.disconnect(); fake = null; }
+  setConnected(false, 'Disconnected');
+};
+</script>
+</body>
+</html>
