@@ -30,6 +30,26 @@ export class Probe {
     this.errors = [];
     this.order = [];           // first ~40 message types, to check ordering
     this.recent = [];          // arrival times for msgs/s
+    this.gapLog = [];          // { atS, expected, got, prevType, type }
+    this.lastType = null;
+    this.rtts = [];            // round-trip ms from REQUEST_VALUES to the 'Const' value
+    this.pingAt = null;
+  }
+
+  // Round trip: ask for every value again and time how long the 'Const' entry (which
+  // otherwise only arrives once a second) takes to come back.
+  async ping() {
+    if (this.pingAt !== null) return;
+    const id = this.entries.findIndex((e) => e?.name === 'Const');
+    if (id < 0) return;
+    this.pingId = id;
+    this.pingAt = this.now();
+    try {
+      await this.write(encodeIn({ type: MsgIn.REQUEST_VALUES, seq: this.seq++ & 0xff }), { withResponse: true });
+    } catch {
+      this.pingAt = null;
+    }
+    setTimeout(() => { this.pingAt = null; }, 2000);   // give up on lost replies
   }
 
   async requestSchema() {
@@ -50,8 +70,17 @@ export class Probe {
     this.recent.push(t);
     while (this.recent.length && t - this.recent[0] > 1000) this.recent.shift();
     if (bytes.length >= 2) {
-      if (this.lastSeq !== null && bytes[1] !== ((this.lastSeq + 1) & 0xff)) this.seqGaps++;
+      if (this.lastSeq !== null && bytes[1] !== ((this.lastSeq + 1) & 0xff)) {
+        this.seqGaps++;
+        if (this.gapLog.length < 50) {
+          this.gapLog.push({
+            atS: +((t - this.startedAt) / 1000).toFixed(3), expected: (this.lastSeq + 1) & 0xff, got: bytes[1],
+            missing: (bytes[1] - this.lastSeq - 1 + 256) & 0xff, prevType: this.lastType, type: bytes[0],
+          });
+        }
+      }
       this.lastSeq = bytes[1];
+      this.lastType = bytes[0];
     }
     let m;
     try {
@@ -87,6 +116,10 @@ export class Probe {
         this.schemaEnd = m;
         break;
       case MsgOut.DATA:
+        if (this.pingAt !== null && m.items.some((it) => it.id === this.pingId)) {
+          this.rtts.push(t - this.pingAt);
+          this.pingAt = null;
+        }
         for (const it of m.items) {
           if (!this.entries[it.id]) {
             this.errors.push(`DATA for entry ${it.id} before its schema`);
@@ -149,7 +182,16 @@ export class Probe {
       },
       checks,
       allChecksPass: Object.values(checks).every(Boolean),
+      gapLog: this.gapLog,
+      rtt: summarize(this.rtts),
       errors: this.errors.slice(0, 20),
     };
   }
+}
+
+function summarize(xs) {
+  if (!xs.length) return null;
+  const v = [...xs].sort((a, b) => a - b);
+  const q = (p) => +v[Math.min(v.length - 1, Math.floor(p * v.length))].toFixed(1);
+  return { n: v.length, min: q(0), median: q(0.5), p90: q(0.9), max: q(1) };
 }

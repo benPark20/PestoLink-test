@@ -21,6 +21,8 @@
   <button id="schema" disabled>Request schema again</button>
   <button id="values" disabled>Request values</button>
   <button id="disconnect" disabled>Disconnect</button>
+  <label><input type="checkbox" id="pad" checked> send gamepad 10 Hz</label>
+  <label><input type="checkbox" id="pings" checked> ping 1/s</label>
   <span id="state">Not connected</span>
 </p>
 <div id="checks"></div>
@@ -31,7 +33,13 @@
 import { Probe } from './probeCore.js';
 import { UUID } from '../protocol.js';
 import { FakeRobot } from '../fakeRobot.js';
+import { BleWriteQueue } from '../bleWriteQueue.js';
 
+const GAMEPAD_UUID = '452af57e-ad27-422c-88ae-76805ea641a9';
+// Neutral gamepad packet, exactly like the real page sends with nothing pressed.
+const NEUTRAL_PAD = new Uint8Array([1, 127, 127, 127, 127, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+let queue = null, padTimer = null, pingTimer = null;
+let disconnectedAtS = null, lastWriteError = null, connectedAt = null;
 const $ = (id) => document.getElementById(id);
 let probe = null, device = null, fake = null, timer = null, label = '';
 
@@ -49,7 +57,9 @@ function render() {
   const h = r.hello;
   $('link').innerHTML = `<p>${h ? `HELLO v${h.version}, ${h.entryCount} entries, payload ${h.maxPayload} B, hash ${h.schemaHash.toString(16)}` : 'no HELLO yet'}
     · ${r.link.msgsPerSec} msg/s · ${r.link.avgBytesPerSec} B/s avg · largest ${r.link.maxMsgLen} B · seq gaps ${r.link.seqGaps}
-    · STATUS: ${r.status ? `update() ${r.status.updateRate}/s, dropped ${r.status.dropped}, enabled ${r.status.enabled}` : '—'}</p>`;
+    · STATUS: ${r.status ? `update() ${r.status.updateRate}/s, dropped ${r.status.dropped}, enabled ${r.status.enabled}` : '—'}
+    · RTT ${r.rtt ? `median ${r.rtt.median} ms, p90 ${r.rtt.p90}, max ${r.rtt.max} (n=${r.rtt.n})` : '—'}
+    · gamepad ${queue ? `${queue.stats.writes} sent, ${queue.stats.gamepadReplaced} replaced, ${queue.stats.failures} failed` : '—'}</p>`;
   $('entries').innerHTML = '<tr><th>id</th><th>name</th><th>kind</th><th>tab</th><th>value</th><th>units</th><th>rate</th><th>measured</th><th>updates</th><th>extra</th></tr>' +
     r.entries.map((e) => `<tr><td>${e.id}</td><td>${e.name ?? '?'}</td><td>${e.kind ?? ''}</td><td>${e.group || 'Other'}</td>
       <td>${typeof e.value === 'number' ? +e.value.toFixed(3) : e.value ?? ''}</td><td>${e.units ?? ''}</td><td>${e.rateHz || ''}</td>
@@ -59,7 +69,9 @@ function render() {
              .filter(Boolean).join(' · ')}</td></tr>`).join('');
   $('errors').textContent = r.errors.length ? r.errors.join('\n') : 'none';
   // Dev-server only: lets the assistant on the homelab read the results.
-  fetch('/__probe-report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: label, ...r }) }).catch(() => {});
+  fetch('/__probe-report', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: label, queue: queue?.stats, disconnectedAtS, lastWriteError,
+      connectedAtIso: connectedAt, nowIso: new Date().toISOString(), ...r }) }).catch(() => {});
 }
 
 async function start(write, text) {
@@ -73,7 +85,11 @@ async function start(write, text) {
 $('connect').onclick = async () => {
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ services: [UUID.SERVICE] }] });
-    device.addEventListener('gattserverdisconnected', () => { setConnected(false, 'Disconnected'); render(); });
+    device.addEventListener('gattserverdisconnected', () => {
+      disconnectedAtS = probe ? +((performance.now() - probe.startedAt) / 1000).toFixed(2) : null;
+      setConnected(false, `Disconnected at ${new Date().toLocaleTimeString()}`);
+      render();
+    });
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(UUID.SERVICE);
     let out, inp;
@@ -88,7 +104,23 @@ $('connect').onclick = async () => {
       probe?.onNotify(new Uint8Array(ev.target.value.buffer, ev.target.value.byteOffset, ev.target.value.byteLength).slice()));
     await out.startNotifications();
     label = `robot:${device.name}`;
-    await start((bytes, { withResponse }) => (withResponse ? inp.writeValueWithResponse(bytes) : inp.writeValueWithoutResponse(bytes)),
+    connectedAt = new Date().toISOString();
+    disconnectedAtS = null;
+    lastWriteError = null;
+    // All writes share one queue, like the real page (PROTOCOL.md §6.1).
+    queue = new BleWriteQueue();
+    const pad = await service.getCharacteristic(GAMEPAD_UUID);
+    clearInterval(padTimer);
+    padTimer = setInterval(() => {
+      if ($('pad').checked) {
+        queue.gamepad(() => pad.writeValueWithoutResponse(NEUTRAL_PAD))
+          .catch((e) => { lastWriteError = `${new Date().toISOString()} ${e.name}: ${e.message}`; });
+      }
+    }, 100);
+    clearInterval(pingTimer);
+    pingTimer = setInterval(() => { if ($('pings').checked) probe?.ping(); }, 1000);
+    await start((bytes, { withResponse }) => queue.command(() =>
+      (withResponse ? inp.writeValueWithResponse(bytes) : inp.writeValueWithoutResponse(bytes))),
       `Connected to ${device.name}`);
   } catch (e) {
     setConnected(false, `Error: ${e.message}`);
@@ -107,6 +139,9 @@ $('fake').onclick = async () => {
 $('schema').onclick = () => probe.requestSchema();
 $('values').onclick = () => probe.requestValues();
 $('disconnect').onclick = () => {
+  clearInterval(padTimer);
+  clearInterval(pingTimer);
+  queue?.close();
   if (device?.gatt.connected) device.gatt.disconnect();
   if (fake) { fake.stop(); fake.disconnect(); fake = null; }
   setConnected(false, 'Disconnected');
