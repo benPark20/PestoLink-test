@@ -91,9 +91,58 @@ export function createDashboard(host) {
   const arrangeButton = el('button', 'dash-small-button dash-arrange', '✎ Arrange');
   let fakeButton = null;
   if (fakeMode) fakeButton = el('button', 'dash-small-button dash-fake', 'Connect fake robot');
-  foot.append(valuesRow, arrangeHelp, ...(fakeButton ? [fakeButton] : []), tabs, arrangeButton);
-  for (const b of [saveButton, clearButton, configButton, resetLayout, arrangeButton, fakeButton]) if (b) b.tabIndex = -1;
-  panel.append(message, body, foot);
+  const helpButton = el('button', 'dash-small-button dash-help-button', '?');
+  helpButton.title = 'How the dashboard works';
+  arrangeButton.title = 'Move and resize the cards. Saved in this browser, per robot and per group.';
+  tabs.title = 'Show every group, or just one. Groups come from .group("…") in the robot code.';
+  foot.append(valuesRow, arrangeHelp, ...(fakeButton ? [fakeButton] : []), tabs, arrangeButton, helpButton);
+  for (const b of [saveButton, clearButton, configButton, resetLayout, arrangeButton, fakeButton, helpButton]) if (b) b.tabIndex = -1;
+
+  // Shown while there is nothing to display yet.
+  const empty = el('div', 'dash-empty');
+  empty.innerHTML = `
+    <b>No robot dashboard yet</b>
+    <span>Connect (🔗 below) to a robot whose code uses <code>Dash</code> from PestoLink-Receive.
+    Its values, graphs and tuning controls appear here.</span>
+    <span>New to it? Start with the <code>Dashboard_Basic</code> example (File → Examples → PestoLink-Receive).</span>`;
+  body.append(empty);
+
+  // "?" help: a short guide over the dashboard.
+  const help = el('div', 'dash-help');
+  help.innerHTML = `
+    <div class="dash-help-head"><b>Dashboard help</b><button class="dash-small-button dash-help-close" tabindex="-1">✕</button></div>
+    <div class="dash-help-cols">
+      <section><h4>Enable / Disable</h4>
+        <p>The big button under the robot's status. The robot only reports <i>enabled</i> while this page is
+        connected, open and in front. <b>Spacebar</b>, switching windows or losing Bluetooth disables within
+        half a second. Every connection starts disabled.</p>
+        <p>The line above it: Live / No data, messages per second, messages lost, how often the robot runs
+        <code>Dash.update()</code>, and the round trip time.</p></section>
+      <section><h4>Changing values</h4>
+        <p>Type a value, then press <b>✓</b> or Enter. Nothing is sent before that.</p>
+        <p><span class="ok">✓</span> the robot uses it ·
+        <span class="warn">orange</span> the robot adjusted it to its range ·
+        <span class="bad">✕</span> refused (some values only change while disabled) ·
+        <span class="bad">⚠</span> no reply, press ✓ to retry.</p>
+        <p><span class="dot">●</span> ↺ = differs from the value in the code; ↺ puts it back.</p></section>
+      <section><h4>Keeping values</h4>
+        <p><b>Save to robot</b>: the values come back after a restart (badge: <i>Saved</i>).
+        <b>Clear saved</b>: back to the code values. Uploading new code also goes back to the code values.</p>
+        <p><b>Config.h ⬇</b>: a Config.h with the confirmed values, to put in your code.</p></section>
+      <section><h4>Layout</h4>
+        <p><b>All / groups</b> (bottom right): every group together, or one. Groups are set in the robot code.</p>
+        <p><b>✎ Arrange</b>: drag cards anywhere; drag the corner (or side bar) to resize. Each view keeps its own
+        layout. The dividers between the dashboard, controls and terminal can be dragged too.</p></section>
+    </div>`;
+  const setHelp = (on) => {
+    help.classList.toggle('on', on);
+    helpButton.classList.toggle('on', on);
+  };
+  helpButton.addEventListener('pointerdown', (ev) => { ev.preventDefault(); setHelp(!help.classList.contains('on')); });
+  help.querySelector('.dash-help-close').addEventListener('pointerdown', (ev) => { ev.preventDefault(); setHelp(false); });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') setHelp(false); });
+
+  panel.append(message, body, foot, help);
   host.append(panel);
 
   // Connection panel parts (mounted into PestoLink's connect panel by pageLayout.js).
@@ -683,6 +732,10 @@ export function createDashboard(host) {
   function frame(now) {
     requestAnimationFrame(frame);
     if (!visible) return;
+    empty.style.display = widgets.length ? 'none' : '';
+    canvas.style.display = widgets.length ? '' : 'none';
+    arrangeButton.style.display = widgets.length ? '' : 'none';
+    if (!widgets.length) valuesRow.style.display = 'none';
     if (!client) {
       updateEnable();
       return;

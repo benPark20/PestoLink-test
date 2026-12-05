@@ -635,3 +635,51 @@ html[data-theme="dark"] .dash-select option:checked { background: var(--alf-gree
 .arranging .dash-resize.width::after {
     content: ''; position: absolute; right: 2px; top: 25%; bottom: 25%; width: 4px; border-radius: 2px; background: var(--dash-yellow);
 }
+
+/* ---- Empty state and "?" help ---- */
+.dash-panel { position: relative; }
+.dash-empty {
+    margin: 48px auto 0;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: center;
+    color: var(--dash-label);
+    font-weight: normal;
+    line-height: 1.45;
+}
+.dash-empty b { font-size: 18px; color: inherit; }
+.dash-panel code, .dash-help code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; }
+.dash-help-button { min-width: 30px; }
+.dash-help-button.on { background: var(--dash-yellow); color: #222; }
+.dash-help {
+    position: absolute;
+    left: var(--dl-pad);
+    right: var(--dl-pad);
+    bottom: calc(var(--dl-pad) + 30px + var(--dl-gap));
+    max-height: calc(100% - 2 * var(--dl-pad) - 30px - var(--dl-gap));
+    overflow: auto;
+    z-index: 10;
+    box-sizing: border-box;
+    padding: 12px 14px;
+    border-radius: var(--dl-r-card);
+    background: var(--bg-settings);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    font-weight: normal;
+    line-height: 1.45;
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.dash-help.on { opacity: 1; transform: none; pointer-events: auto; }
+.dash-help-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 16px; }
+.dash-help-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; }
+.dash-help h4 { margin: 4px 0; font-size: 14px; letter-spacing: 0.04em; text-transform: uppercase; }
+.dash-help p { margin: 0 0 6px; font-size: 14px; }
+.dash-help :is(.ok, .warn, .bad) { padding: 0 6px; border-radius: 4px; color: #fff; font-weight: bold; white-space: nowrap; }
+.dash-help .ok { background: var(--alf-green); }
+.dash-help .warn { background: var(--dash-orange); }
+.dash-help .bad { background: var(--dash-red); }
+.dash-help .dot { color: var(--dash-yellow); text-shadow: 0 0 1px #000; }
