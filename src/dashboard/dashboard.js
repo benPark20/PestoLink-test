@@ -5,9 +5,13 @@
 //   dashboard.detach()                                     on disconnect
 //   dashboard.setVisible(bool)                             from the Settings toggle
 // With ?fakerobot=1 in the URL, a "Connect fake robot" button appears instead (PRD W12).
+//
+// Enable/Disable (PRD §7): the ENABLE button, spacebar (always disables, never enables),
+// and losing window focus or hiding the tab (disables). The banner shows what the ROBOT
+// reports in its STATUS, not just what the button was set to.
 
 import { UUID, Kind } from './protocol.js';
-import { DashClient, DashState } from './dashClient.js';
+import { DashClient, DashState, EnableState } from './dashClient.js';
 import { BleWriteQueue } from './bleWriteQueue.js';
 import {
   createReadout, createIndicator, createGraph, createReadonlyTunable, createReadonlyButton,
@@ -49,10 +53,18 @@ export function createDashboard(host) {
     fakeButton = el('button', 'dash-small-button', 'Connect fake robot');
     header.append(fakeButton);
   }
+  // Enable row: ● DISABLED  [ ENABLE ]  space = disable   (reason for the last auto-disable)
+  const enableRow = el('div', 'dash-enable-row');
+  const enableBanner = el('span', 'dash-enable-banner', '● DISABLED');
+  const enableButton = el('button', 'dash-enable-button', 'ENABLE');
+  enableButton.tabIndex = -1;   // never keyboard-focused, so space/enter can't "press" it
+  const enableHint = el('span', 'dash-enable-hint', 'space = disable');
+  const enableReason = el('span', 'dash-enable-reason', '');
+  enableRow.append(enableBanner, enableButton, enableHint, enableReason);
   const message = el('div', 'dash-message', '');
   const tabs = el('div', 'dash-tabs');
   const grid = el('div', 'dash-grid');
-  panel.append(header, message, tabs, grid);
+  panel.append(header, enableRow, message, tabs, grid);
   host.append(panel);
 
   let client = null;
@@ -150,8 +162,55 @@ export function createDashboard(host) {
 
   function setVisible(on) {
     visible = on;
+    if (!on) client?.setEnabled(false, 'Dashboard turned off.');
     if (on && pendingGatt && !client) startGatt();
     if (on && pendingGatt && client && client.state === DashState.STALE) startGatt();
+  }
+
+  // ---- enable / disable ----
+
+  enableButton.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();          // keep focus where it was
+    if (!client) return;
+    if (client.enableWanted) client.setEnabled(false, '');
+    else if (!client.setEnabled(true)) enableReason.textContent = 'Connect to a robot with a live dashboard first.';
+    updateEnable();
+  });
+
+  // Spacebar always disables, wherever focus is (capture phase, before anything else).
+  // It never enables. The key is still sent to the robot as usual for driving code.
+  document.addEventListener('keydown', (ev) => {
+    if (ev.code !== 'Space' || !client) return;
+    client.setEnabled(false, 'Spacebar.');
+    const t = ev.target;
+    const typing = t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if (!typing) ev.preventDefault();   // no page scroll, no "click" on a focused button
+    updateEnable();
+  }, true);
+
+  // Leaving the window disables (another app took focus, or the tab was hidden).
+  window.addEventListener('blur', () => {
+    client?.setEnabled(false, 'The window lost focus.');
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) client?.setEnabled(false, 'The tab was hidden.');
+  });
+
+  const ENABLE_TEXT = {
+    [EnableState.DISABLED]: '● DISABLED',
+    [EnableState.ENABLING]: '● ENABLING…',
+    [EnableState.ENABLED]: '● ENABLED',
+    [EnableState.DISABLING]: '● DISABLING…',
+  };
+
+  function updateEnable() {
+    if (!client) return;
+    const s = client.enableState;
+    enableBanner.textContent = ENABLE_TEXT[s];
+    enableRow.dataset.state = s;
+    enableButton.textContent = client.enableWanted ? 'DISABLE' : 'ENABLE';
+    enableButton.disabled = !client.enableWanted && !client.canEnable;
+    enableReason.textContent = client.enableWanted ? '' : client.disableReason;
   }
 
   // ---- state → UI ----
@@ -170,6 +229,7 @@ export function createDashboard(host) {
     showMessage(c.message);
     if (c.state === DashState.READY && builtFor !== c.hello.schemaHash) build(c);
     panel.classList.toggle('stale', c.state === DashState.STALE);
+    updateEnable();
   }
 
   // Builds tabs and widgets from the schema. Tabs appear in the order their first entry
@@ -248,6 +308,7 @@ export function createDashboard(host) {
       updateHeader(live);
     }
     panel.classList.toggle('not-live', !live);
+    updateEnable();
     for (const w of widgets) if (w.tab === currentTab) w.widget.update(client, live);
   }
   requestAnimationFrame(frame);
@@ -264,6 +325,7 @@ export function createDashboard(host) {
     parts.push(`${l.gaps} lost`);
     if (l.dropped) parts.push(`${l.dropped} dropped by robot`);
     if (l.updateRate !== null) parts.push(`robot loop ${l.updateRate}/s`);
+    if (l.rttMs !== null) parts.push(`${Math.round(l.rttMs)} ms round trip`);
     health.textContent = parts.join(' · ');
     if (s === DashState.READY && !live && Number.isFinite(l.lastAt)) {
       showMessage(`No data from the robot for ${((performance.now() - l.lastAt) / 1000).toFixed(0)} s.`);

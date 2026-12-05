@@ -5,6 +5,8 @@
 //     `lane` is 'command' or 'control' for the shared BleWriteQueue.
 //   - Call `handle(bytes)` with every Dash Out notification.
 //   - Call `tick()` regularly (the page does ~10x a second); it checks timeouts.
+// Enable/Disable (PRD §7): `setEnabled(on, reason)`, read `enableState` / `disableReason`.
+// While attached, `tick()` sends the CONTROL heartbeat every 100 ms.
 // The page reads `state`, `message`, `entries`, `values`, `status` and `link`, and can
 // subscribe with `onChange(fn)` for state/schema changes (values change too often for
 // events; the page polls them every frame).
@@ -17,6 +19,12 @@ const HELLO_TIMEOUT_MS = 2000;     // robot should answer REQUEST_SCHEMA well wi
 const SCHEMA_STALL_MS = 3000;      // no schema progress for this long = ask again
 const MAX_SCHEMA_TRIES = 3;
 const SILENT_MS = 1500;            // STATUS comes twice a second; quieter than this = no data
+const HEARTBEAT_MS = 100;          // CONTROL heartbeat period (PROTOCOL §6)
+// If our own heartbeat couldn't go out for this long (tab hidden, page frozen), the robot has
+// already disabled itself. Don't let it re-enable by surprise when the page wakes up.
+const HEARTBEAT_GAP_MS = 400;
+const ENABLE_CONFIRM_MS = 1500;    // robot must report "enabled" within this, or we give up
+const RTT_KEEP = 10;               // round-trip samples kept; the minimum is shown
 
 export const DashState = Object.freeze({
   IDLE: 'idle',             // not attached to a robot
@@ -26,6 +34,14 @@ export const DashState = Object.freeze({
   TOO_NEW: 'too-new',       // robot speaks a newer protocol than this website
   SCHEMA_ERROR: 'schema-error', // schema kept arriving incomplete
   STALE: 'stale',           // disconnected; values shown are old
+});
+
+// What the Enable banner shows. The robot's own report (STATUS) decides "enabled".
+export const EnableState = Object.freeze({
+  DISABLED: 'disabled',     // we want disabled, robot agrees
+  ENABLING: 'enabling',     // we want enabled, robot hasn't confirmed yet
+  ENABLED: 'enabled',       // we want enabled, robot says enabled
+  DISABLING: 'disabling',   // we want disabled, robot still says enabled (it will stop within 500 ms)
 });
 
 export class DashClient {
@@ -63,6 +79,7 @@ export class DashClient {
 
   // Disconnected: keep the last values on screen but mark everything stale (PRD W8).
   stop() {
+    this._dropEnable('Disconnected');
     if (this.state === DashState.IDLE) return;
     this._setState(DashState.STALE, 'Disconnected: values are stale');
   }
@@ -76,8 +93,79 @@ export class DashClient {
     return this.state === DashState.READY && this.now() - this.link.lastAt < SILENT_MS;
   }
 
+  // ---- enable / disable ---------------------------------------------------------
+
+  // Enabling needs a loaded dashboard with live data, so the banner can show what the
+  // robot itself reports.
+  get canEnable() {
+    return this.isLive;
+  }
+
+  // The robot's own view, from its latest STATUS (false if that's not current).
+  get robotEnabled() {
+    return this.isLive && !!this.status?.enabled;
+  }
+
+  get enableState() {
+    const robot = this.robotEnabled;
+    if (this.enableWanted) return robot ? EnableState.ENABLED : EnableState.ENABLING;
+    return robot ? EnableState.DISABLING : EnableState.DISABLED;
+  }
+
+  // Returns false if enabling isn't possible right now. Disabling always works.
+  // `reason` is shown next to the banner after an automatic disable (e.g. "Spacebar").
+  setEnabled(on, reason = '') {
+    if (on && !this.canEnable) return false;
+    const changed = on !== this.enableWanted;
+    this.enableWanted = on;
+    this.disableReason = on ? '' : reason;
+    if (on && changed) this._enableSince = this.now();
+    this._robotDisagreeSince = null;
+    if (this._heartbeatOn()) this._heartbeat();   // tell the robot now, don't wait for the next tick
+    if (changed) this._emit();
+    return true;
+  }
+
+  _dropEnable(reason) {
+    if (this.enableWanted) this.setEnabled(false, reason);
+  }
+
+  _heartbeatOn() {
+    return this.state !== DashState.IDLE && this.state !== DashState.STALE && this.state !== DashState.TOO_NEW;
+  }
+
+  _heartbeat() {
+    const now = this.now();
+    const counter = this._hbCounter;
+    this._hbCounter = (this._hbCounter + 1) & 0xff;
+    this._hbSentAt[counter] = now;
+    this._lastHbAt = now;
+    this._send({ type: MsgIn.CONTROL, enable: this.enableWanted, counter }, 'control').catch(() => {});
+  }
+
+  // Runs every tick: automatic disables, then the heartbeat if it's due.
+  _enableTick(now) {
+    if (!this._heartbeatOn()) return;
+    if (this.enableWanted) {
+      if (now - this._lastHbAt > HEARTBEAT_GAP_MS) {
+        this._dropEnable('The page was paused (hidden tab or frozen), so the robot disabled itself.');
+      } else if (!this.canEnable) {
+        this._dropEnable('No data from the robot.');
+      } else if (!this.robotEnabled) {
+        this._robotDisagreeSince ??= now;
+        if (now - Math.max(this._robotDisagreeSince, this._enableSince) > ENABLE_CONFIRM_MS) {
+          this._dropEnable("The robot didn't stay enabled. Check its Bluetooth connection.");
+        }
+      } else {
+        this._robotDisagreeSince = null;
+      }
+    }
+    if (now - this._lastHbAt >= HEARTBEAT_MS) this._heartbeat();
+  }
+
   tick() {
     const now = this.now();
+    this._enableTick(now);
     // msgs/s over the last second
     while (this._arrivals.length && now - this._arrivals[0] > 1000) this._arrivals.shift();
     this.link.msgsPerSec = this._arrivals.length;
@@ -128,8 +216,8 @@ export class DashClient {
       case MsgOut.SCHEMA_ENTRY: return this._onSchemaEntry(m, now);
       case MsgOut.SCHEMA_END: return this._onSchemaEnd(m, now);
       case MsgOut.DATA: return this._onData(m, now);
-      case MsgOut.STATUS: return this._onStatus(m);
-      default: return undefined; // ACK: Phase 2
+      case MsgOut.STATUS: return this._onStatus(m, now);
+      default: return undefined; // ACK: task 2.4
     }
   }
 
@@ -217,10 +305,18 @@ export class DashClient {
     this.dataVersion++;
   }
 
-  _onStatus(m) {
+  _onStatus(m, now) {
     this.status = m;
     this.link.dropped = m.dropped;
     this.link.updateRate = m.updateRate;
+    // Round trip: STATUS echoes the newest heartbeat counter the robot got. STATUS can be built
+    // up to one heartbeat period after that heartbeat arrived, so take the minimum of recent samples.
+    const sentAt = this._hbSentAt[m.lastHeartbeat];
+    if (sentAt !== undefined && now - sentAt < 2000) {
+      this._rttSamples.push(now - sentAt);
+      if (this._rttSamples.length > RTT_KEEP) this._rttSamples.shift();
+      this.link.rttMs = Math.min(...this._rttSamples);
+    }
   }
 
   // ---- outgoing --------------------------------------------------------------
@@ -255,12 +351,28 @@ export class DashClient {
     this._lastProgressAt = this.now();
     this._lastSeq = null;
     this._arrivals = [];
-    this.link = { total: 0, gaps: 0, badMessages: 0, msgsPerSec: 0, lastAt: -Infinity, dropped: 0, updateRate: null, payload: null };
+    this.link = {
+      total: 0, gaps: 0, badMessages: 0, msgsPerSec: 0, lastAt: -Infinity, dropped: 0, updateRate: null, payload: null,
+      rttMs: null,
+    };
+    // Every connection starts disabled (PRD §7).
+    this.enableWanted = false;
+    this.disableReason = '';
+    this._enableSince = 0;
+    this._robotDisagreeSince = null;
+    this._hbCounter = 0;
+    this._hbSentAt = [];
+    this._lastHbAt = -Infinity;
+    this._rttSamples = [];
   }
 
   _setState(state, message) {
     this.state = state;
     this.message = message;
+    this._emit();
+  }
+
+  _emit() {
     for (const fn of this._listeners) fn(this);
   }
 }

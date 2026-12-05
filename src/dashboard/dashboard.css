@@ -145,3 +145,39 @@ body.mobile-mode .dash-panel { display: none !important; }
     border-radius: 0.4vw;
     background: var(--bg-button);
 }
+
+/* Enable/Disable row (PRD §6.1, §7). The banner shows the ROBOT's reported state. */
+.dash-enable-row {
+    display: flex;
+    align-items: center;
+    gap: 1vw;
+    background: var(--bg-settings);
+    border-radius: 1vw;
+    padding: 0.5vw 0.8vw;
+}
+.dash-enable-banner {
+    min-width: 11vw;
+    padding: 0.2vw 0.8vw;
+    border-radius: 1vw;
+    font-size: 1.4vw;
+    background: var(--dash-red);
+}
+.dash-enable-row[data-state="enabled"] .dash-enable-banner { background: var(--alf-green); }
+.dash-enable-row[data-state="enabling"] .dash-enable-banner,
+.dash-enable-row[data-state="disabling"] .dash-enable-banner { background: var(--bg-button); }
+.dash-enable-button {
+    padding: 0.3vw 1.4vw;
+    border-radius: 0.8vw;
+    border: none;
+    background: var(--bg-button);
+    color: inherit;
+    font: inherit;
+    font-size: 1.3vw;
+    cursor: pointer;
+}
+.dash-enable-button:hover:not(:disabled) { background: var(--bg-button-hover); }
+.dash-enable-button:disabled { opacity: 0.4; cursor: default; }
+.dash-enable-row[data-state="enabled"] .dash-enable-button,
+.dash-enable-row[data-state="enabling"] .dash-enable-button { background: var(--dash-red); }
+.dash-enable-hint { opacity: 0.7; font-weight: normal; }
+.dash-enable-reason { font-weight: normal; }

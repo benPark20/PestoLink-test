@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Sim } from './testing/sim.js';
 import { FakeRobot } from './fakeRobot.js';
 import { BleWriteQueue } from './bleWriteQueue.js';
-import { DashClient, DashState } from './dashClient.js';
+import { DashClient, DashState, EnableState } from './dashClient.js';
 import { MsgOut, Kind, Limits, encodeOut, encodeIn, MsgIn } from './protocol.js';
 
 // ---- BleWriteQueue ------------------------------------------------------------
@@ -225,4 +225,115 @@ test('client + queue: gamepad every 100 ms alongside the dashboard never overlap
   assert.deepEqual(failures, [], 'no "GATT operation already in progress"');
   assert.equal(queue.stats.failures, 0);
   assert.ok(pads >= 45, `gamepad packets sent: ${pads}`);
+});
+
+// ---- Enable / Disable (PRD §7, task 2.2) ---------------------------------------------
+
+async function ready(opts) {
+  const s = setup(opts);
+  s.client.start();
+  await runUntil(s.sim, s.robot, () => s.client.state === DashState.READY);
+  await s.sim.advance(600, s.robot);
+  return s;
+}
+
+test('enable: starts disabled; heartbeat flows while attached; enable is confirmed by the robot', async () => {
+  const { sim, robot, client } = await ready();
+  assert.equal(client.enableState, EnableState.DISABLED);
+  assert.equal(robot.enabled, false);
+  // Heartbeat runs (disabled) as soon as the dashboard is attached: ~10/s.
+  const before = robot._control.counter;
+  await sim.advance(1000, robot);
+  assert.ok(((robot._control.counter - before) & 0xff) >= 9, 'about 10 heartbeats per second');
+  assert.equal(client.setEnabled(true), true);
+  assert.equal(client.enableState, EnableState.ENABLING, 'not ENABLED until the robot says so');
+  await runUntil(sim, robot, () => client.enableState === EnableState.ENABLED, 1000);
+  assert.equal(robot.enabled, true);
+  // Stays enabled while the page keeps ticking.
+  await sim.advance(3000, robot);
+  assert.equal(client.enableState, EnableState.ENABLED);
+  assert.equal(robot.enabled, true);
+});
+
+test('enable: disabling reaches the robot right away, and the banner follows the robot', async () => {
+  const { sim, robot, client } = await ready();
+  client.setEnabled(true);
+  await runUntil(sim, robot, () => client.enableState === EnableState.ENABLED, 1000);
+  // Press "disable" just after a regular heartbeat went out, so waiting for the next one
+  // would take ~100 ms. One-way delay is ~20 ms (fake robot defaults).
+  while (client._lastHbAt !== sim.t) await sim.advance(10, robot);
+  client.setEnabled(false, 'Spacebar');
+  assert.equal(client.disableReason, 'Spacebar');
+  assert.equal(client.enableState, EnableState.DISABLING, 'robot still says enabled until STATUS');
+  let ms = 0;
+  while (robot.enabled && ms < 1000) { await sim.advance(10, robot); ms += 10; }
+  assert.ok(ms <= 40, `robot disabled after ${ms} ms (sent immediately, not on the next heartbeat)`);
+  await runUntil(sim, robot, () => client.enableState === EnableState.DISABLED, 1000);
+});
+
+test('enable: refused before the dashboard is live', async () => {
+  const { client } = setup();
+  assert.equal(client.setEnabled(true), false);
+  client.start();
+  assert.equal(client.setEnabled(true), false, 'still loading');
+  assert.equal(client.enableWanted, false);
+});
+
+test('enable: a paused page (no ticks) is disabled on the robot and does NOT re-enable when it wakes', async () => {
+  const { sim, robot, client } = await ready();
+  client.setEnabled(true);
+  await runUntil(sim, robot, () => robot.enabled, 1000);
+  // Hidden tab: requestAnimationFrame stops, so the page stops calling tick().
+  sim.onStep = null;
+  await sim.advance(1500, robot);
+  assert.equal(robot.enabled, false, 'robot timed out on its own');
+  // Page comes back.
+  sim.onStep = () => client.tick();
+  await sim.advance(1000, robot);
+  assert.equal(client.enableWanted, false);
+  assert.match(client.disableReason, /paused/);
+  assert.equal(robot.enabled, false, 'no surprise re-enable');
+});
+
+test('enable: disconnect drops enable; a new connection starts disabled', async () => {
+  const { sim, robot, client } = await ready();
+  client.setEnabled(true);
+  await runUntil(sim, robot, () => robot.enabled, 1000);
+  client.stop();
+  assert.equal(client.enableWanted, false);
+  client.start();
+  await runUntil(sim, robot, () => client.state === DashState.READY);
+  await sim.advance(1000, robot);
+  assert.equal(client.enableState, EnableState.DISABLED);
+  assert.equal(robot.enabled, false);
+});
+
+test('enable: robot data stopping drops enable', async () => {
+  const { sim, robot, client } = await ready();
+  client.setEnabled(true);
+  await runUntil(sim, robot, () => robot.enabled, 1000);
+  robot.stop();                     // robot goes silent (e.g. out of range), no disconnect event
+  await sim.advance(2000);
+  assert.equal(client.enableWanted, false);
+  assert.match(client.disableReason, /No data/);
+});
+
+test('enable: gives up if the robot never confirms', async () => {
+  // Every CONTROL is lost on the way, so the robot never enables.
+  const { sim, robot, client } = await ready();
+  const realWrite = robot.write.bind(robot);
+  robot.write = (bytes, o) => (bytes[0] === MsgIn.CONTROL ? Promise.resolve() : realWrite(bytes, o));
+  client.setEnabled(true);
+  await sim.advance(1000, robot);
+  assert.equal(client.enableWanted, true, 'still waiting within the grace time');
+  await sim.advance(1000, robot);
+  assert.equal(client.enableWanted, false);
+  assert.match(client.disableReason, /didn't stay enabled/);
+});
+
+test('enable: round-trip delay is measured from the STATUS heartbeat echo', async () => {
+  const { sim, robot, client } = await ready({ robotOpts: { latencyMs: 40, jitterMs: 0 } });
+  await sim.advance(3000, robot);
+  // 40 ms each way, plus up to one robot loop / client tick of slack.
+  assert.ok(client.link.rttMs >= 75 && client.link.rttMs <= 120, `rtt ${client.link.rttMs}`);
 });
