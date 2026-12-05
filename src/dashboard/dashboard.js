@@ -2,7 +2,7 @@
 //
 //   ┌ dashboard panel ─────────────────────────────────────────────────────────┐
 //   │ (message, when there is one)                                             │
-//   │ sections: one per group, cards on a 12-column grid (arrangeable)         │
+//   │ cards placed freely on a 24-column snapping grid (✎ Arrange)             │
 //   │ Values: [badge] [Save] [Clear] [Config.h]  1 unsent …  [All|groups] [✎]  │
 //   └──────────────────────────────────────────────────────────────────────────┘
 //   connection panel (pageLayout.js mounts these in PestoLink's connect panel):
@@ -31,7 +31,8 @@ import {
   createReadout, createIndicator, createGraph, createTuneNumber, createChoice, createToggle, createButton,
 } from './widgets.js';
 import {
-  COLUMNS, ROW_PX, GAP_PX, sizeRule, cardKey, clampSize, sizeOf, orderSection, cellsFor, cleanSaved,
+  COLUMNS, sizeRule, cardKey, clampSize, clampPos, placeCard, layoutView, layoutHeight, columnPx, rectPx, cellsFromPx,
+  cleanSaved,
 } from './arrange.js';
 
 const OTHER_TAB = 'Other';
@@ -64,7 +65,7 @@ export function createDashboard(host) {
   const panel = el('section', 'dash-panel');
   panel.id = 'dashboard-panel';
   const message = el('div', 'dash-message', '');
-  const body = el('div', 'dash-body');          // scrolls; holds the sections
+  const body = el('div', 'dash-body');          // scrolls; holds the card canvas
   const foot = el('div', 'dash-foot');
 
   // Footer, left: Values: [Code values]  [Save to robot] [Clear saved] [Config.h ⬇]  N unsent  note
@@ -80,7 +81,7 @@ export function createDashboard(host) {
   const arrangeHelp = el('div', 'dash-arrange-help');
   const resetLayout = el('button', 'dash-small-button', 'Reset layout');
   arrangeHelp.append(
-    el('span', '', 'Drag a card to move it · '),
+    el('span', '', 'Drag a card anywhere · '),
     el('b', '', 'corner'), el('span', '', ' = width + height · '),
     el('b', '', 'side bar'), el('span', '', ' = width only'),
     resetLayout,
@@ -113,7 +114,6 @@ export function createDashboard(host) {
   let visible = false;
   let pendingGatt = null;     // { service, name, queue } when connected while hidden
   let widgets = [];           // { tab, key, kind, widget }
-  let sections = new Map();   // group -> { el, grid }
   let builtFor = null;        // schema hash the widgets were built from
   let currentTab = ALL_TAB;
   let fake = null;
@@ -413,21 +413,24 @@ export function createDashboard(host) {
     updateEnable();
   }
 
-  // ---- building the sections and cards ----
+  // ---- building the cards ----
 
-  let layoutPrefs = null;   // per-robot card layout { order: {group: [keys]}, size: {key: {w, h}} }
+  let layoutPrefs = null;   // per-robot layouts: { version: 2, views: { [view]: { key: {x,y,w,h} } } }
+  let layout = {};          // the current view's layout
+  const canvas = el('div', 'dash-canvas');   // cards are placed absolutely on this
+  const ghost = el('div', 'dash-ghost');     // where a dragged card will land
+  canvas.append(ghost);
+  body.append(canvas);
 
-  function savedLayout() {
+  function savedLayouts() {
     return cleanSaved(layoutPrefs?.all());
   }
 
-  // Builds one section per group (registration order; "Other" last) and a card per entry.
-  // Entries sharing a graph name become one graph card.
+  // One card per entry (entries sharing a graph name become one graph card). Groups come
+  // from the robot code's .group("…"); "Other" (no group) is listed last.
   function build(c) {
-    for (const w of widgets) w.widget.destroy?.();
+    for (const w of widgets) { w.widget.destroy?.(); w.widget.el.remove(); }
     widgets = [];
-    sections = new Map();
-    body.textContent = '';
     tabs.textContent = '';
     builtFor = c.hello.schemaHash;
     layoutPrefs = prefsFor(robotName, 'layout');
@@ -465,18 +468,9 @@ export function createDashboard(host) {
       }
       w.widget.el.dataset.key = w.key;
       addHandles(w);
+      canvas.append(w.widget.el);
     }
     if (groups.includes(OTHER_TAB)) groups.push(groups.splice(groups.indexOf(OTHER_TAB), 1)[0]);
-
-    for (const g of groups) {
-      const sec = el('section', 'dash-section');
-      sec.dataset.group = g;
-      const grid = el('div', 'dash-grid');
-      sec.append(el('div', 'dash-section-title', g), grid);
-      body.append(sec);
-      sections.set(g, { el: sec, grid });
-    }
-    placeCards();
 
     const prefs = prefsFor(robotName, 'panel');
     const tabNames = groups.length > 1 ? [ALL_TAB, ...groups] : groups;
@@ -486,45 +480,71 @@ export function createDashboard(host) {
       t.tabIndex = -1;
       t.addEventListener('pointerdown', (ev) => {
         ev.preventDefault();
+        if (currentTab === name) return;
         currentTab = name;
         prefs.set('tab', name);
-        showTab();
+        showTab(true);
       });
       tabs.append(t);
     }
-    showTab();
+    showTab(false);
   }
 
-  // Puts every card in its section, in the saved order and size.
-  function placeCards() {
-    const saved = savedLayout();
-    for (const [g, s] of sections) {
-      const mine = widgets.filter((w) => w.tab === g);
-      const order = orderSection(g, mine.map((w) => w.key), saved);
-      for (const key of order) {
-        const w = mine.find((x) => x.key === key);
-        applySize(w, sizeOf(w.kind, w.key, saved));
-        s.grid.append(w.widget.el);
+  function inView(w) {
+    return currentTab === ALL_TAB || w.tab === currentTab;
+  }
+
+  // Each view ("All", or one group) has its own free layout, so a group shown on its own
+  // has no holes where the other groups' cards would be.
+  function showTab(animate) {
+    for (const t of tabs.children) t.classList.toggle('active', t.textContent === currentTab);
+    tabs.style.display = tabs.children.length > 1 ? '' : 'none';
+    const visibleCards = widgets.filter(inView);
+    layout = layoutView(visibleCards.map((w) => ({ key: w.key, kind: w.kind })), savedLayouts().views[currentTab]);
+    canvas.classList.add('no-anim');   // jump straight to the new view's spots...
+    for (const w of widgets) {
+      const show = inView(w);
+      w.widget.el.style.display = show ? '' : 'none';
+      if (show && animate) {
+        w.widget.el.classList.remove('appear');
+        void w.widget.el.offsetWidth;   // restart the fade-in
+        w.widget.el.classList.add('appear');
       }
     }
+    draw();
+    void canvas.offsetWidth;
+    canvas.classList.remove('no-anim'); // ...then animate moves from here on
   }
 
-  function applySize(w, { w: cols, h: rows }) {
-    w.size = { w: cols, h: rows };
-    w.widget.el.style.gridColumn = `span ${Math.min(cols, COLUMNS)}`;
-    w.widget.el.style.gridRow = `span ${rows}`;
-    w.widget.el.dataset.rows = String(rows);
+  // Puts every visible card at its layout spot (CSS transitions animate the change).
+  function draw(except = null) {
+    const col = columnPx(canvas.clientWidth);
+    if (!(col > 0)) return;
+    for (const w of widgets) {
+      if (!inView(w) || w.key === except) continue;
+      const r = layout[w.key];
+      if (!r) continue;
+      setRect(w.widget.el, rectPx(r, col));
+      w.widget.el.dataset.rows = String(r.h);
+    }
+    canvas.style.height = `${rectPx({ x: 0, y: 0, w: 1, h: Math.max(1, layoutHeight(layout)) }, col).height}px`;
   }
 
-  function showTab() {
-    for (const t of tabs.children) t.classList.toggle('active', t.textContent === currentTab);
-    for (const [g, s] of sections) s.el.style.display = currentTab === ALL_TAB || currentTab === g ? '' : 'none';
-    // Section titles only help when more than one section is showing.
-    body.classList.toggle('single', currentTab !== ALL_TAB || sections.size < 2);
-    tabs.style.display = tabs.children.length > 1 ? '' : 'none';
+  function setRect(e, { left, top, width, height }) {
+    e.style.left = `${left}px`;
+    e.style.top = `${top}px`;
+    e.style.width = `${width}px`;
+    e.style.height = `${height}px`;
   }
 
-  // ---- arrange mode: drag to move, handles to resize (PRD W7) ----
+  new ResizeObserver(() => {
+    canvas.classList.add('no-anim');
+    draw();
+    void canvas.offsetWidth;
+    canvas.classList.remove('no-anim');
+  }).observe(canvas);
+
+  // ---- arrange mode: free placement on a snapping grid (PRD W7) ----
 
   function addHandles(w) {
     const rule = sizeRule(w.kind);
@@ -539,71 +559,106 @@ export function createDashboard(host) {
   }
 
   function saveLayout() {
-    const out = savedLayout();
-    for (const [g, s] of sections) out.order[g] = [...s.grid.children].map((e) => e.dataset.key);
-    for (const w of widgets) {
-      const r = sizeRule(w.kind);
-      if (w.size.w !== r.w || w.size.h !== r.h) out.size[w.key] = w.size;
-      else delete out.size[w.key];
-    }
-    layoutPrefs.replace(out);
+    const all = savedLayouts();
+    all.views[currentTab] = layout;
+    layoutPrefs.replace(all);
+  }
+
+  // Shared by move and resize: the card follows the pointer freely; a ghost shows the
+  // snapped spot it will land on, and the cards it would push move out of the way.
+  function track(ev, w, captureEl, rectFromPointer) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const card = w.widget.el;
+    const start = layout;
+    const col = columnPx(canvas.clientWidth);
+    captureEl.setPointerCapture(ev.pointerId);
+    card.classList.add('dragging');
+    let target = start[w.key];
+    const showGhost = (r) => {
+      setRect(ghost, rectPx(r, col));
+      ghost.classList.add('on');
+    };
+    showGhost(target);
+    let last = ev;
+    let scrollTimer = null;
+    // Near the top/bottom edge of the dashboard, scroll it so cards can go anywhere.
+    const autoScroll = () => {
+      const br = body.getBoundingClientRect();
+      const edge = 40;
+      const dy = last.clientY < br.top + edge ? -12 : last.clientY > br.bottom - edge ? 12 : 0;
+      if (dy && body.scrollTop + dy >= 0) {
+        // Let the canvas grow while dragging down so there is room to drop below the last card.
+        if (dy > 0) canvas.style.height = `${canvas.offsetHeight + dy}px`;
+        body.scrollTop += dy;
+        update(last);
+      }
+      scrollTimer = dy ? setTimeout(autoScroll, 16) : null;
+    };
+    const move = (e) => {
+      last = e;
+      update(e);
+      if (!scrollTimer) autoScroll();
+    };
+    const update = (e) => {
+      const { px, cells } = rectFromPointer(e, col);
+      setRect(card, px);
+      const next = { ...clampPos(cells.x, cells.y, cells.w), w: cells.w, h: cells.h };
+      if (next.x === target.x && next.y === target.y && next.w === target.w && next.h === target.h) return;
+      target = next;
+      layout = placeCard(start, w.key, target);
+      showGhost(target);
+      draw(w.key);
+    };
+    const up = () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = null;
+      captureEl.removeEventListener('pointermove', move);
+      captureEl.removeEventListener('pointerup', up);
+      captureEl.removeEventListener('pointercancel', up);
+      card.classList.remove('dragging');
+      ghost.classList.remove('on');
+      layout = placeCard(start, w.key, target);
+      draw();               // the card glides into its snapped spot
+      saveLayout();
+    };
+    captureEl.addEventListener('pointermove', move);
+    captureEl.addEventListener('pointerup', up);
+    captureEl.addEventListener('pointercancel', up);
   }
 
   function startMove(ev, w) {
-    ev.preventDefault();
     const card = w.widget.el;
-    const grid = card.parentElement;
-    card.setPointerCapture(ev.pointerId);
-    card.classList.add('dragging');
-    const move = (e) => {
-      const under = document.elementsFromPoint(e.clientX, e.clientY)
-        .find((x) => x !== card && x.classList?.contains('dash-card') && x.parentElement === grid);
-      if (!under) return;
-      const r = under.getBoundingClientRect();
-      const after = e.clientX > r.left + r.width / 2;
-      const ref = after ? under.nextSibling : under;
-      if (ref !== card && ref !== card.nextSibling) grid.insertBefore(card, ref);
-    };
-    const up = () => {
-      card.classList.remove('dragging');
-      card.removeEventListener('pointermove', move);
-      card.removeEventListener('pointerup', up);
-      card.removeEventListener('pointercancel', up);
-      saveLayout();
-    };
-    card.addEventListener('pointermove', move);
-    card.addEventListener('pointerup', up);
-    card.addEventListener('pointercancel', up);
+    const r0 = card.getBoundingClientRect();
+    const dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
+    const { w: cw, h: ch } = layout[w.key];
+    track(ev, w, card, (e, col) => {
+      const cr = canvas.getBoundingClientRect();
+      const px = { left: e.clientX - cr.left - dx, top: e.clientY - cr.top - dy, width: r0.width, height: r0.height };
+      const c = cellsFromPx(px, col);
+      return { px, cells: { x: c.x, y: c.y, w: cw, h: ch } };
+    });
   }
 
   function startResize(ev, w, handle) {
     if (!arranging) return;
-    ev.preventDefault();
-    ev.stopPropagation();
     const card = w.widget.el;
-    const grid = card.parentElement;
-    const start = card.getBoundingClientRect();
-    const x0 = ev.clientX, y0 = ev.clientY;
-    const colPx = (grid.clientWidth - GAP_PX * (COLUMNS - 1)) / COLUMNS;
+    const c0 = canvas.getBoundingClientRect();
+    const r0 = card.getBoundingClientRect();
+    const left = r0.left - c0.left, top = r0.top - c0.top;   // in canvas coordinates
+    const { x, y } = layout[w.key];
     const rule = sizeRule(w.kind);
-    handle.setPointerCapture(ev.pointerId);
-    card.classList.add('resizing');
-    const move = (e) => {
-      const cols = cellsFor(start.width + e.clientX - x0, colPx, GAP_PX);
-      const rows = rule.resize === 'both' ? cellsFor(start.height + e.clientY - y0, ROW_PX, GAP_PX) : 1;
-      const next = clampSize(w.kind, cols, rows);
-      if (next.w !== w.size.w || next.h !== w.size.h) applySize(w, next);
-    };
-    const up = () => {
-      card.classList.remove('resizing');
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      handle.removeEventListener('pointercancel', up);
-      saveLayout();
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-    handle.addEventListener('pointercancel', up);
+    track(ev, w, handle, (e, col) => {
+      const cr = canvas.getBoundingClientRect();
+      const width = Math.max(20, e.clientX - cr.left - left + (r0.right - ev.clientX));
+      const height = rule.resize === 'both' ? Math.max(20, e.clientY - cr.top - top + (r0.bottom - ev.clientY)) : r0.height;
+      const px = { left, top, width, height };
+      const c = cellsFromPx(px, col);
+      const size = clampSize(w.kind, c.w, c.h);
+      // Keep the card inside the grid on the right.
+      size.w = Math.min(size.w, COLUMNS - x);
+      return { px, cells: { x, y, ...size } };
+    });
   }
 
   arrangeButton.addEventListener('pointerdown', (ev) => {
@@ -616,8 +671,10 @@ export function createDashboard(host) {
 
   resetLayout.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
-    layoutPrefs?.replace({});
-    placeCards();
+    const all = savedLayouts();
+    delete all.views[currentTab];
+    layoutPrefs?.replace(all);
+    showTab(false);
   });
 
   // ---- render loop ----
@@ -640,7 +697,7 @@ export function createDashboard(host) {
     panel.classList.toggle('not-live', !live);
     updateEnable();
     updateValues(live);
-    for (const w of widgets) if (currentTab === ALL_TAB || w.tab === currentTab) w.widget.update(client, live);
+    for (const w of widgets) if (inView(w)) w.widget.update(client, live);
   }
   requestAnimationFrame(frame);
 

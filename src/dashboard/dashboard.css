@@ -310,29 +310,32 @@ body.dash-layout .dash-panel { display: flex; }
 .dash-body {
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
 }
-.dash-section { display: flex; flex-direction: column; gap: var(--dl-tile); }
-.dash-section-title {
-    color: var(--dash-label);
-    font-size: 13px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    padding: 0 0 2px;
-    border-bottom: 2px solid rgba(128, 128, 128, 0.15);
+/* Cards sit on a free 24-column grid (arrange.js); positions are set inline in px. */
+.dash-canvas { position: relative; min-height: 100%; transition: height 0.2s ease; }
+.dash-canvas > .dash-card {
+    position: absolute;
+    transition: left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease, opacity 0.2s, box-shadow 0.2s;
 }
-.dash-body.single .dash-section-title { display: none; }
+.dash-canvas.no-anim, .dash-canvas.no-anim > .dash-card { transition: none; }
+.dash-canvas > .dash-card.appear { animation: dash-appear 0.22s ease-out; }
+@keyframes dash-appear { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-.dash-grid {
-    display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    grid-auto-rows: 36px;
-    grid-auto-flow: row dense;
-    gap: var(--dl-gap);
+/* Where a dragged card will land. */
+.dash-ghost {
+    position: absolute;
+    display: none;
+    border-radius: var(--dl-r-card);
+    border: 2px dashed var(--dash-yellow);
+    background: rgba(242, 201, 76, 0.08);
+    box-sizing: border-box;
+    pointer-events: none;
+    transition: left 0.12s ease, top 0.12s ease, width 0.12s ease, height 0.12s ease;
 }
+.dash-ghost.on { display: block; }
 
 /* Footer: Values … (left)   [All | groups] [✎ Arrange] (right) */
 .dash-foot {
@@ -369,6 +372,9 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
 .arranging .dash-arrange-help { display: flex; }
 .arranging .dash-values-row { display: none !important; }
 
+.dash-small-button, .dash-small-select, .dash-tab, .dash-button, .dash-confirm, .dash-enable, .dash-source {
+    transition: background-color 0.15s, color 0.15s, filter 0.15s;
+}
 .dash-small-button, .dash-small-select {
     background: var(--bg-button);
     border-radius: var(--dl-r-small);
@@ -381,7 +387,9 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
 .dash-small-button:disabled { opacity: 0.5; cursor: default; }
 .dash-small-button[data-armed="1"] { background: var(--dash-yellow); color: #222; }
 .dash-clear[data-armed="1"] { background: var(--dash-red); color: #fff; }
-.dash-small-select option { color: black; }
+.dash-small-select option { background: #ffffff; color: #1a1a1a; }
+html[data-theme="dark"] .dash-small-select { color-scheme: dark; }
+html[data-theme="dark"] .dash-small-select option { background: #2d2d2d; color: #f2f2f2; }
 .dash-arrange.on { background: var(--dash-yellow); color: #222; }
 
 .dash-tabs { display: inline-flex; border-radius: var(--dl-r-small); overflow: hidden; background: var(--bg-button); }
@@ -418,10 +426,11 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
 .dash-readout-line { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .dash-readout-value { font-size: clamp(18px, 55cqh, 64px); font-variant-numeric: tabular-nums; }
 .dash-units { font-size: 13px; opacity: 0.8; }
-.dash-readout[data-rows="1"] .dash-readout-value { font-size: 19px; }
+.dash-readout[data-rows="2"] .dash-readout-value { font-size: 19px; }
 
 /* Indicator: ● name */
 .dash-light {
+    transition: background-color 0.15s;
     flex: none;
     width: 15px;
     height: 15px;
@@ -483,6 +492,7 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
 .dash-tunable.has-note .dash-tune-note { display: block; }
 .dash-input-wrap { position: relative; min-width: 0; }
 .dash-input, .dash-select {
+    transition: border-color 0.15s, opacity 0.15s;
     width: 100%;
     height: 26px;
     box-sizing: border-box;
@@ -497,7 +507,13 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
     outline: none;
 }
 .dash-input { padding-right: 58px; }    /* room for the grey range label */
-.dash-select option { color: black; }
+.dash-select { cursor: pointer; }
+/* The open list: clear text on a solid background in both themes. */
+.dash-select option { background: #ffffff; color: #1a1a1a; }
+.dash-select option:checked { background: var(--alf-green); color: #fff; }
+html[data-theme="dark"] .dash-select { color-scheme: dark; }
+html[data-theme="dark"] .dash-select option { background: #2d2d2d; color: #f2f2f2; }
+html[data-theme="dark"] .dash-select option:checked { background: var(--alf-green); color: #fff; }
 .dash-input:focus, .dash-select:focus { border-color: rgba(255, 255, 255, 0.55); }
 /* Grey "min – max" inside the box; stays visible while typing (PRD W5). */
 .dash-range {
@@ -579,6 +595,7 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
     cursor: pointer;
     padding: 0;
 }
+.dash-switch { transition: background-color 0.15s; }
 .dash-switch.on { background: var(--alf-green); }
 .dash-switch-knob {
     position: absolute;
@@ -593,19 +610,20 @@ html[data-theme="dark"] .dash-arrange-help b { color: var(--dash-yellow); }
 .dash-switch.on .dash-switch-knob { left: 19px; }
 
 /* ---- Stale / no data: grey everything and say so (PRD W8) ---- */
+.dash-body { transition: opacity 0.3s, filter 0.3s; }
 .dash-panel.not-live .dash-body { opacity: 0.45; filter: grayscale(1); }
-.dash-panel.not-live .dash-body.single::before { content: 'stale'; color: var(--dash-label); }
-.dash-panel.not-live .dash-section-title::after {
-    content: ' · stale';
-    text-transform: none;
-    letter-spacing: 0;
-}
 
 /* ---- Arrange mode (PRD W7) ---- */
 .dash-resize { display: none; }
 .arranging .dash-card { cursor: grab; outline: 1px dashed rgba(255, 255, 255, 0.6); outline-offset: -1px; user-select: none; }
 .arranging .dash-card > :not(.dash-resize) { pointer-events: none; }
-.arranging .dash-card.dragging { cursor: grabbing; opacity: 0.75; outline: 2px dashed #fff; z-index: 5; }
+.arranging .dash-canvas > .dash-card.dragging {
+    cursor: grabbing;
+    opacity: 0.85;
+    z-index: 5;
+    transition: none;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
 .arranging .dash-resize { display: block; position: absolute; z-index: 4; touch-action: none; }
 .arranging .dash-resize.both {
     right: 1px; bottom: 1px; width: 14px; height: 14px; cursor: nwse-resize;
