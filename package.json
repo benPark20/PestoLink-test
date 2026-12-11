@@ -12,6 +12,7 @@
     "prebuild": "npm run icons",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test \"src/dashboard/**/*.test.js\"",
     "cap:sync": "cap sync",
     "cap:android": "cap open android",
     "cap:ios": "cap open ios",
@@ -24,7 +25,8 @@
     "@capacitor/android": "^8.0.0",
     "@capacitor/core": "^8.0.0",
     "@capacitor/ios": "^8.0.0",
-    "@capacitor/screen-orientation": "^8.0.1"
+    "@capacitor/screen-orientation": "^8.0.1",
+    "uplot": "^1.6.32"
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",
